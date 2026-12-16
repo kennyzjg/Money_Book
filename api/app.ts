@@ -80,6 +80,11 @@ const loginLimiter = createRateLimiter({
   max: 10,
   message: '登录尝试次数过多，请 15 分钟后再试',
 });
+const ssoLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  message: 'SSO 登录请求过于频繁，请稍后再试',
+});
 const apiLimiter = createRateLimiter({
   windowMs: 60 * 1000,
   max: 180,
@@ -87,6 +92,7 @@ const apiLimiter = createRateLimiter({
 });
 
 app.use('/api/v1/auth/login', loginLimiter);
+app.use('/api/v1/auth/sso', ssoLimiter);
 app.use('/api/v1', apiLimiter);
 
 /**

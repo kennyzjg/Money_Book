@@ -44,7 +44,8 @@ export async function ingestSms(req: Request, res: Response): Promise<void> {
       sendFail(res, err.message, 404);
       return;
     }
-    sendFail(res, err instanceof Error ? err.message : '短信入账失败', 500);
+    console.error('[ingest] ingestSms failed:', err);
+    sendFail(res, '短信入账失败', 500);
   }
 }
 
@@ -119,7 +120,8 @@ export async function ingestScreenshot(req: Request, res: Response): Promise<voi
       sendFail(res, err.message, 404);
       return;
     }
-    sendFail(res, err instanceof Error ? err.message : '截屏记账失败', 500);
+    console.error('[ingest] ingestScreenshot failed:', err);
+    sendFail(res, '截屏记账失败', 500);
   }
 }
 

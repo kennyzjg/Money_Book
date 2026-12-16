@@ -3,17 +3,21 @@ import react from '@vitejs/plugin-react';
 import tsconfigPaths from 'vite-tsconfig-paths';
 
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   plugins: [
-    react({
-      babel: {
-        plugins: ['react-dev-locator'],
-      },
-    }),
+    react(
+      command === 'serve'
+        ? {
+            babel: {
+              plugins: ['react-dev-locator'],
+            },
+          }
+        : undefined,
+    ),
     tsconfigPaths(),
   ],
   server: {
-    host: true, // 允许局域网���备访问（移动端真机测试）
+    host: true, // 允许局域网设备访问（移动端真机测试）
     port: 5173,
     proxy: {
       '/api': {
@@ -21,6 +25,11 @@ export default defineConfig({
         changeOrigin: true,
         secure: false,
       },
+      '/templates': {
+        target: 'http://localhost:3001',
+        changeOrigin: true,
+        secure: false,
+      },
     },
   },
-});
+}));

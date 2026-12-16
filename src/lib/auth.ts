@@ -6,7 +6,7 @@
  * - bootstrapAuth：应用启动时调一次 /auth/check 确认登录态
  */
 import { create } from 'zustand';
-import { request } from '@/api/client';
+import { request, resetAuthRedirect } from '@/api/client';
 
 /** 跳登录页（带 redirect 回来路径） */
 export function redirectToLogin(): void {
@@ -31,7 +31,8 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   async bootstrap() {
     try {
-      await request<{ authenticated: boolean }>('/auth/check');
+      await request<{ authenticated: boolean }>('/auth/check', { skipAuthRedirect: true });
+      resetAuthRedirect();
       set({ status: 'authenticated' });
     } catch {
       set({ status: 'unauthenticated' });
@@ -39,17 +40,23 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   async login(password: string) {
-    // 登录接口走通用 request，但 401 不应触发自动跳转，故单独处理
+    // 登录接口单独处理：401/429 不应触发全局跳转
     const res = await fetch('/api/v1/auth/login', {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ password }),
     });
-    const payload = await res.json();
-    if (!res.ok || !payload.success) {
-      throw new Error(payload.message || '登录失败');
+    let payload: { success?: boolean; message?: string } | null = null;
+    try {
+      payload = (await res.json()) as { success?: boolean; message?: string };
+    } catch {
+      throw new Error(`登录失败 (${res.status})`);
     }
+    if (!res.ok || !payload?.success) {
+      throw new Error(payload?.message || '登录失败');
+    }
+    resetAuthRedirect();
     set({ status: 'authenticated' });
   },
 

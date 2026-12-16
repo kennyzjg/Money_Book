@@ -96,6 +96,7 @@ function TabButton({ active, onClick, icon, label }: TabButtonProps) {
 function InstallmentsTab() {
   const [list, setList] = useState<InstallmentWithRemaining[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Installment | null>(null);
   const [posting, setPosting] = useState(false);
@@ -104,8 +105,11 @@ function InstallmentsTab() {
 
   const reload = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       setList(await fetchInstallments());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '加载分期失败');
     } finally {
       setLoading(false);
     }
@@ -169,7 +173,11 @@ function InstallmentsTab() {
           <div className="mb-3 rounded-lg bg-blue-50 px-3 py-2 text-xs text-blue-700">{toast}</div>
         )}
 
-        {loading ? (
+        {error && (
+        <div className="mb-4 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-600">{error}</div>
+      )}
+
+      {loading ? (
           <div className="flex h-40 items-center justify-center text-slate-400">
             <Loader2 size={20} className="animate-spin" />
           </div>
@@ -264,7 +272,9 @@ function InstallmentCard({
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <IconBtn onClick={onPostEarly} title="提前入账"><WalletCards size={14} /></IconBtn>
+          {item.status === 'active' && (
+            <IconBtn onClick={onPostEarly} title="提前入账"><WalletCards size={14} /></IconBtn>
+          )}
           <IconBtn onClick={onEdit} title="编辑"><Pencil size={14} /></IconBtn>
           <IconBtn onClick={onDelete} title="删除" danger><Trash2 size={14} /></IconBtn>
         </div>
@@ -321,13 +331,17 @@ function EarlyPostModal({ item, onClose, onSubmit }: { item: Installment | null;
 function FixedExpensesTab() {
   const [list, setList] = useState<FixedExpense[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<FixedExpense | null>(null);
 
   const reload = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       setList(await fetchFixedExpenses());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '加载固定支出失败');
     } finally {
       setLoading(false);
     }
@@ -360,6 +374,10 @@ function FixedExpensesTab() {
         </button>
       </div>
 
+      {error && (
+        <div className="mb-4 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-600">{error}</div>
+      )}
+
       {loading ? (
         <div className="flex h-40 items-center justify-center text-slate-400">
           <Loader2 size={20} className="animate-spin" />
@@ -387,8 +405,13 @@ function FixedExpensesTab() {
                   type="checkbox"
                   checked={fx.enabled}
                   onChange={async () => {
-                    await updateFixedExpense(fx.id, { enabled: !fx.enabled });
-                    reload();
+                    setError(null);
+                    try {
+                      await updateFixedExpense(fx.id, { enabled: !fx.enabled });
+                      reload();
+                    } catch (e) {
+                      setError(e instanceof Error ? e.message : '更新失败');
+                    }
                   }}
                   className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                 />
@@ -398,8 +421,13 @@ function FixedExpensesTab() {
                 <IconBtn
                   onClick={async () => {
                     if (!window.confirm(`确定删除「${fx.name}」？`)) return;
-                    await deleteFixedExpense(fx.id);
-                    reload();
+                    setError(null);
+                    try {
+                      await deleteFixedExpense(fx.id);
+                      reload();
+                    } catch (e) {
+                      setError(e instanceof Error ? e.message : '删除失败');
+                    }
                   }}
                   title="删除"
                   danger
@@ -443,13 +471,17 @@ const PRIORITY_LABEL: Record<PlanPriority, string> = {
 function ShoppingPlansTab() {
   const [list, setList] = useState<ShoppingPlan[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ShoppingPlan | null>(null);
 
   const reload = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       setList(await fetchShoppingPlans());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '加载购物计划失败');
     } finally {
       setLoading(false);
     }
@@ -467,8 +499,8 @@ function ShoppingPlansTab() {
   const months = Object.keys(grouped).sort().reverse();
 
   const nextMonth = (() => {
-    const d = new Date();
-    d.setMonth(d.getMonth() + 1);
+    const now = new Date();
+    const d = new Date(now.getFullYear(), now.getMonth() + 1, 1);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   })();
 
@@ -493,6 +525,10 @@ function ShoppingPlansTab() {
         </button>
       </div>
 
+      {error && (
+        <div className="mb-4 rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-600">{error}</div>
+      )}
+
       {loading ? (
         <div className="flex h-40 items-center justify-center text-slate-400">
           <Loader2 size={20} className="animate-spin" />
@@ -511,7 +547,11 @@ function ShoppingPlansTab() {
                   )}
                 </h4>
                 <span className="text-xs tnum text-slate-400">
-                  合计 {formatCurrency(grouped[m].reduce((s, p) => s + p.estimatedCost, 0))}
+                  合计 {formatCurrency(
+                    grouped[m]
+                      .filter((p) => p.status !== 'cancelled')
+                      .reduce((s, p) => s + (p.actualCost ?? p.estimatedCost), 0),
+                  )}
                 </span>
               </div>
               <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
@@ -522,12 +562,22 @@ function ShoppingPlansTab() {
                     onEdit={() => { setEditing(p); setModalOpen(true); }}
                     onDelete={async () => {
                       if (!window.confirm(`确定删除「${p.name}」？`)) return;
-                      await deleteShoppingPlan(p.id);
-                      reload();
+                      setError(null);
+                      try {
+                        await deleteShoppingPlan(p.id);
+                        reload();
+                      } catch (e) {
+                        setError(e instanceof Error ? e.message : '删除失败');
+                      }
                     }}
                     onPurchase={async () => {
-                      await markPlanPurchased(p.id, {});
-                      reload();
+                      setError(null);
+                      try {
+                        await markPlanPurchased(p.id, {});
+                        reload();
+                      } catch (e) {
+                        setError(e instanceof Error ? e.message : '标记已购买失败');
+                      }
                     }}
                   />
                 ))}

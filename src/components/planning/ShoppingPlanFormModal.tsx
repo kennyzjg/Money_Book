@@ -19,10 +19,10 @@ const PRIORITY_OPTIONS: { value: PlanPriority; label: string }[] = [
   { value: 'low', label: '低' },
 ];
 
-/** 下个月的 YYYY-MM */
+/** 下个月的 YYYY-MM（避免 29–31 号 setMonth 跨月溢出） */
 function nextMonthStr(): string {
-  const d = new Date();
-  d.setMonth(d.getMonth() + 1);
+  const now = new Date();
+  const d = new Date(now.getFullYear(), now.getMonth() + 1, 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
@@ -86,7 +86,7 @@ export default function ShoppingPlanFormModal({ open, initial, onClose, onSubmit
     if (!form.paymentMethod) return setError('请选择支付方式');
     setSubmitting(true);
     try {
-      await onSubmit({ ...form, note: form.note?.trim() || undefined });
+      await onSubmit({ ...form, note: form.note?.trim() ?? '' });
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : '提交失败');

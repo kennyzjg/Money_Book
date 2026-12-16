@@ -13,6 +13,16 @@ import { sendOk, sendFail } from '../utils/response.js';
  *  - fuzzy：是否跳过同日期 + 同类型 + 同金额的手工记录（默认 true）
  *  - includeRefunds：支付宝退款是否按「收入 / 退款」导入（默认 false）
  */
+export async function getBillImportRules(_req: Request, res: Response): Promise<void> {
+  try {
+    const rules = await billImportService.getSerializedLocalRules();
+    sendOk(res, rules);
+  } catch (e) {
+    console.error('[billImport] load local rules failed:', e);
+    sendFail(res, '加载本地规则失败', 500);
+  }
+}
+
 export async function importBillRows(req: Request, res: Response): Promise<void> {
   const body = (req.body ?? {}) as {
     rows?: unknown;
@@ -33,7 +43,11 @@ export async function importBillRows(req: Request, res: Response): Promise<void>
       sendOk(res, plan, '预览，未写入');
     }
   } catch (e) {
-    const status = e instanceof ValidationError ? 400 : 500;
-    sendFail(res, e instanceof Error ? e.message : '账单入账失败', status);
+    if (e instanceof ValidationError) {
+      sendFail(res, e.message, 400);
+      return;
+    }
+    console.error('[billImport] importBillRows failed:', e);
+    sendFail(res, '账单入账失败', 500);
   }
 }

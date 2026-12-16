@@ -17,6 +17,8 @@ interface RequestOptions {
   query?: Record<string, string | undefined>;
   body?: unknown;
   signal?: AbortSignal;
+  /** 跳过全局 401 自动跳转（如启动检查 /auth/check） */
+  skipAuthRedirect?: boolean;
 }
 
 function withQuery(path: string, query?: RequestOptions['query']): string {
@@ -36,8 +38,12 @@ import { redirectToLogin } from '@/lib/auth';
 
 let isRedirecting = false;
 
+export function resetAuthRedirect(): void {
+  isRedirecting = false;
+}
+
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', query, body, signal } = options;
+  const { method = 'GET', query, body, signal, skipAuthRedirect = false } = options;
   const url = `${BASE_URL}${withQuery(path, query)}`;
 
   const res = await fetch(url, {
@@ -48,10 +54,12 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     signal,
   });
 
-  // 401：未登录或会话过期，统一跳登录页（避免并发请求重复跳转）
-  if (res.status === 401 && !isRedirecting) {
-    isRedirecting = true;
-    redirectToLogin();
+  // 401：未登录或会话过期，统一抛 401；仅在非登录页且未跳过时触发跳转
+  if (res.status === 401) {
+    if (!skipAuthRedirect && !isRedirecting && !window.location.pathname.startsWith('/login')) {
+      isRedirecting = true;
+      redirectToLogin();
+    }
     throw new ApiError('未登录或会话已过期', 401);
   }
 

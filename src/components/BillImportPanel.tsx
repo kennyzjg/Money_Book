@@ -22,6 +22,7 @@ import {
 import { fetchConfig } from '@/api/config';
 import {
   batchCreateTransactions,
+  fetchBillImportRules,
   fetchTransactions,
   type BatchImportResult,
 } from '@/api/transactions';
@@ -40,14 +41,8 @@ interface LoadedBill {
   rows: BillRow[];
   config: AppConfig;
   existing: Transaction[];
+  localRules: KeywordRule[];
 }
-
-// 本地补充规则（shared/billImport.local.ts，含隐私不入库；文件不存在时为空）
-const localRuleModules = import.meta.glob<{ LOCAL_KEYWORD_RULES?: KeywordRule[] }>(
-  '/shared/billImport.local.ts',
-  { eager: true },
-);
-const LOCAL_RULES = Object.values(localRuleModules).flatMap((m) => m.LOCAL_KEYWORD_RULES ?? []);
 
 /** 浏览器端 deflate-raw 解压（XLSX 内部为 ZIP 压缩） */
 async function inflateRaw(data: Uint8Array): Promise<Uint8Array> {
@@ -77,7 +72,7 @@ export default function BillImportPanel({ onSuccess, onClose }: BillImportPanelP
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const plan = useMemo(
-    () => (bill ? planBillImport(bill.rows, bill.config, bill.existing, { fuzzy, includeRefunds, localRules: LOCAL_RULES }) : null),
+    () => (bill ? planBillImport(bill.rows, bill.config, bill.existing, { fuzzy, includeRefunds, localRules: bill.localRules }) : null),
     [bill, fuzzy, includeRefunds],
   );
 
@@ -103,12 +98,14 @@ export default function BillImportPanel({ onSuccess, onClose }: BillImportPanelP
       const bytes = new Uint8Array(await file.arrayBuffer());
       const rows = await parseBillFile(file.name, bytes, inflateRaw);
       if (rows.length === 0) throw new Error('账单中没有交易记录');
-      // 每次都取最新配置与已有交易，保证映射和去重基于当前数据
-      const config = await fetchConfig();
-      const existing = (
-        await Promise.all(billYears(rows).map((year) => fetchTransactions({ year })))
-      ).flat();
-      setBill({ fileName: file.name, rows, config, existing });
+      // 每次都取最新配置、本地补充规则与已有交易，保证映射和去重基于当前数据
+      const [config, localRules, ...existingByYear] = await Promise.all([
+        fetchConfig(),
+        fetchBillImportRules().catch(() => [] as KeywordRule[]),
+        ...billYears(rows).map((year) => fetchTransactions({ year })),
+      ]);
+      const existing = existingByYear.flat();
+      setBill({ fileName: file.name, rows, config, existing, localRules });
       setStage('parsed');
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : '文件读取失败');

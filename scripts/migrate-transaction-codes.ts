@@ -18,6 +18,7 @@
  *
  * 安全：建议执行前先 `cp data/money.db data/money-backup-$(date +%Y%m%d-%H%M%S).db`
  */
+import 'dotenv/config';
 import Database from 'better-sqlite3';
 import path from 'node:path';
 import { paymentMethodToCode, formatTimestamp } from '../api/utils/txCode.js';
@@ -36,7 +37,8 @@ function resolveDbPath(): string {
 function main(): void {
   const dbPath = resolveDbPath();
   const db = new Database(dbPath);
-  db.pragma('journal_mode = WAL');
+  try {
+    db.pragma('journal_mode = WAL');
 
   // 检查 code 列是否存在
   const cols = db.prepare('PRAGMA table_info(transactions)').all() as Array<{ name: string }>;
@@ -54,7 +56,6 @@ function main(): void {
 
   if (rows.length === 0) {
     console.log(`[migrate] 数据库无 transactions 记录，无需迁移`);
-    db.close();
     return;
   }
 
@@ -124,7 +125,9 @@ function main(): void {
   }
 
   console.log(`[migrate] 校验通过：0 NULL / 0 重复`);
-  db.close();
+  } finally {
+    db.close();
+  }
 }
 
 main();

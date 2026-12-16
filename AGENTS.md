@@ -7,7 +7,7 @@
 - **项目名**: Money_Book
 - **物理路径**: `/Volumes/project`（SMB 挂载 Debian 服务器 `/www/wwwroot/money_book/src`）
 - **GitHub 仓库**: https://github.com/kennyzhg/Money_Book（公开，账号 kennyzhg）
-- **旧 git 路径**: `/Users/kenny/Documents/代码/Money_Book`（完整 git 仓库，推送入口）
+- **旧 git 路径**: `/Users/kenny/Documents/code/Money_Book`（完整 git 仓库，推送入口；已于 2026-08-06 从 `代码` 迁至 `code`）
 - **桌面副本**: `/Users/kenny/Desktop/Money_Book/`（不含 db/node_modules）
 - **类型**: 单端口部署的个人记账应用（前后端分离架构）
 
@@ -25,7 +25,7 @@
 - 部署目录: `/opt/money-tracker`
 - systemd 服务名: `money-tracker`
 - 部署脚本: `deploy-linux.sh`（447 行）
-- 数据库热备份: `cp data/money.db data/money-backup-$(date +%Y%m%d-%H%M%S).db`
+- 数据库热备份: `sqlite3 data/money.db "VACUUM INTO 'data/money-backup-$(date +%Y%m%d-%H%M%S).db';"`（WAL 模式下切勿仅 `cp data/money.db`，会丢失未 checkpoint 的交易）
 
 ## 约定
 
@@ -126,6 +126,20 @@
 - 全部账单新增备注关键字筛选（桌面筛选栏 + 移动端筛选抽屉）
 - 后端安全转义 SQLite LIKE 通配符后执行备注包含匹配
 - 分页接口新增按完整筛选结果计算的收入/支出/结余汇总（不再仅汇总当前页）
+
+### 2026-08-06 ~ 2026-12-16 — 业务编号、账单/截图/短信自动记账与公网安全加固
+- **业务编号 `code` 全链路**（`154bb49`）：`{PM代码}-{YYYYMMDDHHmmss}-{2位序号}`，不可修改，`GET /:id` 兼容 code 路径
+- **账单导入与自动记账**（`be3e15c`、`4a9392b`、`b496c5e`、`5df9d93`、`247f9b0`）：
+  - `POST /api/v1/transactions/import-bill-rows` 支付截图/原始账单行预览与入账
+  - `/api/v1/ingest/sms` & `/api/v1/ingest/screenshot` 银行短信正则 + LLM/视觉模型异步自动记账、短信升级合并及 Bark/Telegram/Webhook 通知
+  - 微信/支付宝转账收入映射、常见消费关键词扩充、分期 SQL 边界与跨年预算报表修复
+- **公网安全基线与 P0/P1/P2 全量审计修复（2026-12-16）**：
+  - 补全 `.gitignore`（排除 `.env.*`、`data/**/*.db*`、`data/_pre_restore_*/`）并清理 `.env.example` 预设哈希
+  - 移除前端 Vite 打包 `shared/billImport.local.ts` 隐私泄露，改为鉴权接口 `GET /api/v1/transactions/bill-import-rules` 下发
+  - 新增 `api/middleware/security.ts`（CSP/HSTS/DENY/nosniff + IP 速率限制）、`CORS_ALLOWLIST`、`TRUST_PROXY`、异步 `bcrypt.compare`、`import 'dotenv/config'` 置顶
+  - 加固 `autoIngestService.ts`（system/user prompt 分离防注入、图片 MIME 白名单、事务化去重防 TOCTOU 与跨年漏判）
+  - 修复微信 ≥ ¥1,000 部分退款千位逗号截断、ZIP 解压上限、编辑清空 `note`、全部账单筛选/删除联动、仪表盘列表双向刷新、移动端退出按钮、WAL 安全备份恢复脚本及文档同步
+  - 生产监听端口保持 `5391` 不变，支持公网单人使用（预留多用户演进路径）
 
 ## GitHub 提交历史
 

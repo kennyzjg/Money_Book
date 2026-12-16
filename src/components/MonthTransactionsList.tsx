@@ -46,11 +46,17 @@ export default function MonthTransactionsList({
 
   useEffect(() => {
     reload();
+    const onChanged = () => reload();
+    window.addEventListener('transaction:changed', onChanged);
+    return () => window.removeEventListener('transaction:changed', onChanged);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [month]);
 
   const { deletingId, remove: handleDelete } = useDeleteTransaction({
-    onSuccess: (id) => setList((prev) => prev.filter((t) => t.id !== id)),
+    onSuccess: (id) => {
+      setList((prev) => prev.filter((t) => t.id !== id));
+      window.dispatchEvent(new CustomEvent('transaction:changed'));
+    },
     onError: (msg) => setError(msg),
   });
 

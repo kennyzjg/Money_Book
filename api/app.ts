@@ -1,13 +1,13 @@
 /**
  * Express 应用入口
  */
+import 'dotenv/config';
 import express, {
   type Request,
   type Response,
   type NextFunction,
 } from 'express';
 import cors from 'cors';
-import dotenv from 'dotenv';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -21,19 +21,73 @@ import billRoutes from './routes/bills.js';
 import ingestRoutes from './routes/ingest.js';
 import authRoutes from './routes/auth.js';
 import { authenticate } from './middleware/auth.js';
+import { securityHeaders, createRateLimiter } from './middleware/security.js';
 import { purgeExpiredSessions } from './data/authDb.js';
-
-dotenv.config();
 
 // 启动时清理过期 session
 purgeExpiredSessions();
 
 const app: express.Application = express();
 
-app.use(cors());
+app.disable('x-powered-by');
+
+// 反向代理配置：公网经 Nginx/Caddy 转发时，让 req.ip 获取真实客户端 IP
+const trustProxyRaw = (process.env.TRUST_PROXY || '').trim().toLowerCase();
+if (trustProxyRaw === 'true') {
+  app.set('trust proxy', true);
+} else if (trustProxyRaw && /^\d+$/.test(trustProxyRaw) && Number(trustProxyRaw) > 0) {
+  app.set('trust proxy', Number(trustProxyRaw));
+}
+
+// 安全响应头（CSP / X-Frame-Options / nosniff / HSTS）
+app.use(securityHeaders);
+
+// CORS 白名单控制（替换裸奔 cors()）
+const corsAllowlist = new Set(
+  (process.env.CORS_ALLOWLIST || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
+);
+if (process.env.NODE_ENV !== 'production') {
+  corsAllowlist.add('http://localhost:5173');
+  corsAllowlist.add('http://127.0.0.1:5173');
+}
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      // 同源请求、curl、AI Agent 无 Origin 头，直接放行
+      if (!origin || corsAllowlist.has(origin)) {
+        callback(null, true);
+      } else {
+        callback(null, false);
+      }
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Authorization', 'Content-Type'],
+    maxAge: 86400,
+  }),
+);
+
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use(express.raw({ type: 'image/*', limit: '10mb' }));
+
+// 速率限制：登录严格限速防爆破，通用 API 常规限速防滥用
+const loginLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  message: '登录尝试次数过多，请 15 分钟后再试',
+});
+const apiLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 180,
+  message: '请求过于频繁，请稍后再试',
+});
+
+app.use('/api/v1/auth/login', loginLimiter);
+app.use('/api/v1', apiLimiter);
 
 /**
  * 认证路由（开放，不需要鉴权）

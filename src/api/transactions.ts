@@ -3,7 +3,9 @@ import type {
   TransactionInput,
   TransactionQuery,
   PaginatedTransactions,
+  TransactionType,
 } from '@shared/types';
+import type { KeywordRule } from '@shared/billImport';
 import { request } from './client';
 
 /**
@@ -33,9 +35,11 @@ export function fetchTransactions(params: TransactionQuery = {}): Promise<Transa
  */
 export function fetchTransactionsPaginated(
   params: TransactionQuery = {},
+  options?: { signal?: AbortSignal },
 ): Promise<PaginatedTransactions> {
   return request<PaginatedTransactions>('/transactions', {
     method: 'GET',
+    signal: options?.signal,
     query: {
       month: params.month,
       year: params.year,
@@ -44,8 +48,8 @@ export function fetchTransactionsPaginated(
       category: params.category,
       noteKeyword: params.noteKeyword,
       code: params.code,
-      page: params.page !== undefined ? String(params.page) : undefined,
-      pageSize: params.pageSize !== undefined ? String(params.pageSize) : undefined,
+      page: String(params.page ?? 1),
+      pageSize: String(params.pageSize ?? 40),
     },
   });
 }
@@ -79,4 +83,27 @@ export function batchCreateTransactions(
     method: 'POST',
     body: { transactions },
   });
+}
+
+interface SerializedKeywordRule {
+  source: string;
+  flags: string;
+  type: TransactionType;
+  category: string;
+}
+
+/** 获取后端鉴权后的本地账单分类补充规则 */
+export async function fetchBillImportRules(): Promise<KeywordRule[]> {
+  const raw = await request<SerializedKeywordRule[]>('/transactions/bill-import-rules', {
+    method: 'GET',
+  });
+  const rules: KeywordRule[] = [];
+  for (const r of raw) {
+    try {
+      rules.push({ pattern: new RegExp(r.source, r.flags), type: r.type, category: r.category });
+    } catch {
+      // 忽略非法正则
+    }
+  }
+  return rules;
 }

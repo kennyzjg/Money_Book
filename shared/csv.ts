@@ -27,7 +27,7 @@ export function parseCsv(text: string): string[][] {
         field += ch;
       }
     } else {
-      if (ch === '"') {
+      if (ch === '"' && field === '') {
         inQuotes = true;
       } else if (ch === ',') {
         row.push(field);

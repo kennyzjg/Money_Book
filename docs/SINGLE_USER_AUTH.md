@@ -8,12 +8,13 @@
 |------|------|
 | 密码哈希 | bcryptjs cost=12（恒定时间比较，防时间攻击） |
 | 会话存储 | SQLite `sessions` 表，存 SHA-256 哈希（非明文 token） |
-| 会话有效期 | 默认 7 天，可配 `SESSION_TTL_DAYS` |
+| 会话有效期 | 滑动过期，默认 20 分钟，可配 `SESSION_TTL_MINUTES` |
 | Cookie | `httpOnly + sameSite=strict`，防 XSS/CSRF |
 | 启动时清理 | 自动 purge 过期 session |
 | 中间件 | `/api/v1/auth/*` 开放；其他 `/api/v1/*` 全部需登录 |
+| 公网安全基线 | 内置安全响应头（CSP/HSTS/nosniff/DENY）、CORS 白名单、IP 速率限制、`TRUST_PROXY` |
 
-**未引入**：users 表、user_id 列、RBAC、密码找回、OAuth、helmet、rate-limit、IP 黑名单、审计日志、zod（按需扩展时再加）。
+**未引入**：users 表、user_id 列、RBAC、密码找回、OAuth、IP 黑名单、审计日志（多用户扩展时按 `docs/ACCOUNT_SYSTEM_DESIGN.md` 演进）。
 
 ## 新增文件清单
 
@@ -164,13 +165,13 @@ curl -b /tmp/cookies.txt http://money.example.lan:3001/api/v1/transactions
 ## 常见问题
 
 **Q: 忘记密码怎么办？**
-A: 单人场景不需要找回机制。重新跑 `npm run gen-password` 生成新哈希，更新 `.env` 后重启服务即可。所有已登录的 session 会因重启而失效（这是预期的，安全优先）。
+A: 单人场景不需要找回机制。重新跑 `npm run gen-password` 生成新哈希，更新 `.env` 后重启服务即可。注意：session 持久化在 SQLite 的 `sessions` 表中，重启不会自动清空未过期 session；若需立即踢出所有已登录会话，执行 `sqlite3 data/money.db "DELETE FROM sessions;"`。
 
 **Q: 为什么不用 JWT？**
-A: 单人内网场景下，session 落库可即时吊销（登出/重启即失效），JWT 反而需要黑名单表才能吊销，复杂度更高。
+A: 单人场景下，session 落库可随时吊销（登出即删、改密可一键清空 `sessions` 表），无需维护 JWT 黑名单表，复杂度更低。
 
 **Q: 数据库被锁（SQLITE_BUSY）怎么办？**
-A: 通常是上次进程异常退出留下的 WAL 锁。删掉 `data/money.db-wal` 和 `data/money.db-shm` 即可，主数据库 `money.db` 不会丢数据。
+A: 严禁直接删除 `data/money.db-wal`（会丢失尚未 checkpoint 的近期交易！）。正确做法是先停止占用数据库的多余进程，然后执行 `sqlite3 data/money.db "PRAGMA wal_checkpoint(TRUNCATE);"` 安全合并 WAL 日志。
 
 **Q: Cookie 的 `secure: true` 在 HTTP 下不能用？**
 A: 对。`COOKIE_SECURE=false` 时 Cookie 走 HTTP；如果将来上 HTTPS 反代，改成 `true` 即可强制 HTTPS-only Cookie。

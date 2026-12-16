@@ -14,8 +14,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import dotenv from 'dotenv';
+
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 import type { AppConfig, Transaction, TransactionInput } from '../shared/types.ts';
 import {
   BILL_SOURCE_LABEL,
@@ -28,7 +30,7 @@ import {
 
 /** 本地补充规则（shared/billImport.local.ts，含隐私不入库；文件不存在时为空） */
 async function loadLocalRules(): Promise<KeywordRule[]> {
-  const file = path.resolve(import.meta.dirname, '../shared/billImport.local.ts');
+  const file = path.resolve(SCRIPT_DIR, '../shared/billImport.local.ts');
   if (!fs.existsSync(file)) return [];
   const mod = (await import(pathToFileURL(file).href)) as { LOCAL_KEYWORD_RULES?: KeywordRule[] };
   return mod.LOCAL_KEYWORD_RULES ?? [];
@@ -52,8 +54,16 @@ function createClient(baseUrl: string, token: string) {
   };
 }
 
+const KNOWN_FLAGS = new Set(['--commit', '--no-fuzzy', '--include-refunds']);
+
 function parseArgs(argv: string[]) {
   const flags = new Set(argv.filter((a) => a.startsWith('--')));
+  for (const flag of flags) {
+    if (!KNOWN_FLAGS.has(flag)) {
+      console.error(`[import] 未知参数：${flag}`);
+      process.exit(1);
+    }
+  }
   const files = argv.filter((a) => !a.startsWith('--'));
   return {
     file: files[0],
@@ -75,7 +85,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  dotenv.config({ path: path.resolve(import.meta.dirname, '../.env'), quiet: true });
+  dotenv.config({ path: path.resolve(SCRIPT_DIR, '../.env'), quiet: true });
   const token = process.env.AGENT_API_TOKEN;
   if (!token) {
     console.error('[import] 未配置 AGENT_API_TOKEN（见 README「API Token（AI Agent 接入）」）');

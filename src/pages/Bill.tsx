@@ -48,6 +48,11 @@ export default function Bill() {
     setMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
   };
 
+  const monthOptions = (() => {
+    const recent = getRecentMonths(12);
+    return recent.includes(month) ? recent : [month, ...recent].sort().reverse();
+  })();
+
   return (
     <div>
       <PageHeader title="账单总览" subtitle={`${formatMonthLabel(month)} · 预计账单 vs 实际账单`} />
@@ -57,7 +62,7 @@ export default function Bill() {
           <ChevronLeft size={16} />
         </button>
         <Select value={month} onChange={setMonth} className="min-w-[140px]">
-          {getRecentMonths(12).map((m) => (
+          {monthOptions.map((m) => (
             <option key={m} value={m}>{formatMonthLabel(m)}</option>
           ))}
         </Select>

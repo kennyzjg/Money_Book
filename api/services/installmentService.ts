@@ -5,12 +5,14 @@ import type {
   InstallmentPostingIssue,
   InstallmentWithRemaining,
 } from '../../shared/types.js';
+import { db } from '../data/db.js';
 import { installmentRepository } from '../repositories/installmentRepository.js';
 import { transactionRepository } from '../repositories/transactionRepository.js';
 import { transactionService } from './transactionService.js';
 import { configRepository } from '../repositories/configRepository.js';
 import { round2 } from '../utils/math.js';
 import { ValidationError, NotFoundError } from '../utils/errors.js';
+import { isValidDate, isValidMonth } from '../utils/date.js';
 
 /**
  * 等额本息计算
@@ -80,19 +82,28 @@ export function calcInstallment(
 }
 
 function validateInput(input: Partial<InstallmentInput>): string | null {
-  if (input.principal !== undefined && (input.principal <= 0 || !Number.isFinite(input.principal))) {
+  if (input.kind !== undefined && !['car', 'house', 'electronics', 'other'].includes(input.kind)) {
+    return 'kind 只能是 car / house / electronics / other';
+  }
+  if (input.method !== undefined && input.method !== 'equal_payment' && input.method !== 'equal_principal') {
+    return 'method 只能是 equal_payment 或 equal_principal';
+  }
+  if (input.status !== undefined && !['active', 'paid_off', 'cancelled'].includes(input.status)) {
+    return 'status 只能是 active / paid_off / cancelled';
+  }
+  if (input.principal !== undefined && (typeof input.principal !== 'number' || input.principal <= 0 || !Number.isFinite(input.principal))) {
     return 'principal 必须大于 0';
   }
-  if (input.annualRate !== undefined && (input.annualRate < 0 || !Number.isFinite(input.annualRate))) {
+  if (input.annualRate !== undefined && (typeof input.annualRate !== 'number' || input.annualRate < 0 || !Number.isFinite(input.annualRate))) {
     return 'annualRate 不能为负';
   }
   if (input.termMonths !== undefined) {
-    if (!Number.isInteger(input.termMonths) || input.termMonths <= 0) {
-      return 'termMonths 必须为正整数';
+    if (!Number.isInteger(input.termMonths) || input.termMonths <= 0 || input.termMonths > 600) {
+      return 'termMonths 必须为 1–600 的正整数';
     }
   }
-  if (input.startMonth !== undefined && !/^\d{4}-\d{2}$/.test(input.startMonth)) {
-    return 'startMonth 必须为 YYYY-MM 格式';
+  if (input.startMonth !== undefined && !isValidMonth(input.startMonth)) {
+    return 'startMonth 必须为有效的 YYYY-MM 格式';
   }
   if (input.dueDay !== undefined && (!Number.isInteger(input.dueDay) || input.dueDay < 1 || input.dueDay > 28)) {
     return 'dueDay 必须是 1 到 28 的整数';
@@ -122,15 +133,30 @@ class InstallmentService {
 
   create(input: InstallmentInput): Installment {
     if (!input.name?.trim()) throw new ValidationError('name 不能为空');
+    if (!input.kind) throw new ValidationError('kind 不能为空');
+    if (!input.method) throw new ValidationError('method 不能为空');
+    if (input.principal === undefined) throw new ValidationError('principal 不能为空');
+    if (input.annualRate === undefined) throw new ValidationError('annualRate 不能为空');
+    if (input.termMonths === undefined) throw new ValidationError('termMonths 不能为空');
     if (!input.startMonth) throw new ValidationError('startMonth 不能为空');
-    if (input.dueDay === undefined) input.dueDay = 15;
     if (!input.category) throw new ValidationError('category 不能为空');
     if (!input.paymentMethod) throw new ValidationError('paymentMethod 不能为空');
-    const err = validateInput(input);
+    const normalizedInput: InstallmentInput = {
+      ...input,
+      dueDay: input.dueDay ?? 15,
+      status: input.status ?? 'active',
+      note: input.note?.trim() || undefined,
+    };
+    const err = validateInput(normalizedInput);
     if (err) throw new ValidationError(err);
 
-    const calc = calcInstallment(input.principal, input.annualRate, input.termMonths, input.method);
-    return installmentRepository.create({ ...input, ...calc });
+    const calc = calcInstallment(
+      normalizedInput.principal,
+      normalizedInput.annualRate,
+      normalizedInput.termMonths,
+      normalizedInput.method,
+    );
+    return installmentRepository.create({ ...normalizedInput, ...calc });
   }
 
   update(id: string, patch: Partial<InstallmentInput>): Installment {
@@ -151,7 +177,7 @@ class InstallmentService {
       category: patch.category ?? existing.category,
       paymentMethod: patch.paymentMethod ?? existing.paymentMethod,
       status: patch.status ?? existing.status,
-      note: patch.note ?? existing.note,
+      note: patch.note !== undefined ? (patch.note.trim() || undefined) : existing.note,
     };
     // 任一计算参数变化时重新计算
     const recalcNeeded =
@@ -206,8 +232,12 @@ class InstallmentService {
   postEarlyTransaction(id: string, paymentMethod: string, today: string): { inserted: boolean } {
     const inst = installmentRepository.findById(id);
     if (!inst || inst.status !== 'active') throw new NotFoundError('进行中的分期记录不存在');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(today)) throw new ValidationError('today 必须为 YYYY-MM-DD 格式');
+    if (!isValidDate(today)) throw new ValidationError('today 必须为有效的 YYYY-MM-DD 格式');
     const month = today.slice(0, 7);
+    const activeThisMonth = installmentRepository.listActiveByMonth(month).some((i) => i.id === id);
+    if (!activeThisMonth) {
+      throw new ValidationError('该分期本月不在还款周期内，无法提前入账');
+    }
     const tag = `[installment:${id}:${month}]`;
     if (transactionRepository.list({ month, type: 'expense' }).some((t) => t.note?.includes(tag))) {
       return { inserted: false };
@@ -223,67 +253,73 @@ class InstallmentService {
    * - 幂等：通过 note 中的 [installment:<id>:<month>] 标记避免重复
    */
   postMonthlyTransactions(month: string): { inserted: number; skipped: number } {
-    const active = installmentRepository.listActiveByMonth(month);
-    if (active.length === 0) return { inserted: 0, skipped: 0 };
+    if (!isValidMonth(month)) throw new ValidationError('month 必须为有效的 YYYY-MM 格式');
+    const run = db.transaction(() => {
+      const active = installmentRepository.listActiveByMonth(month);
+      if (active.length === 0) return { inserted: 0, skipped: 0 };
 
-    // 查询该月已存在的分期交易，避免重复入账
-    const existing = transactionRepository.list({
-      month,
-      type: 'expense',
+      // 查询该月已存在的分期交易，避免重复入账
+      const existing = transactionRepository.list({
+        month,
+        type: 'expense',
+      });
+      const tagSet = new Set(
+        existing.map((t) => t.note ?? '').filter((n) => n.includes('[installment:')),
+      );
+
+      let inserted = 0;
+      let skipped = 0;
+      const invalidIds = new Set(this.postingIssues().map((issue) => issue.id));
+      for (const inst of active) {
+        const tag = `[installment:${inst.id}:${month}]`;
+        if (tagSet.has(tag) || existing.some((t) => t.note?.includes(tag))) {
+          skipped += 1;
+          continue;
+        }
+        if (invalidIds.has(inst.id)) {
+          skipped += 1;
+          continue;
+        }
+        // 等额本息按每月还款额；等额本金简化为月均（总还款/期数）
+        this.createTransaction(inst, inst.paymentMethod, `${month}-${String(inst.dueDay).padStart(2, '0')}`);
+        inserted += 1;
+      }
+      return { inserted, skipped };
     });
-    const tagSet = new Set(
-      existing.map((t) => t.note ?? '').filter((n) => n.includes('[installment:')),
-    );
-
-    let inserted = 0;
-    let skipped = 0;
-    const invalidIds = new Set(this.postingIssues().map((issue) => issue.id));
-    for (const inst of active) {
-      const tag = `[installment:${inst.id}:${month}]`;
-      if (tagSet.has(tag) || existing.some((t) => t.note?.includes(tag))) {
-        skipped += 1;
-        continue;
-      }
-      if (invalidIds.has(inst.id)) {
-        skipped += 1;
-        continue;
-      }
-      // 等额本息按每月还款额；等额本金简化为月均（总还款/期数）
-      this.createTransaction(inst, inst.paymentMethod, `${month}-${String(inst.dueDay).padStart(2, '0')}`);
-      inserted += 1;
-    }
-    return { inserted, skipped };
+    return run();
   }
 
   /**
    * 将已到还款日的当月分期写入账单；补跑时保留实际还款日，幂等标签沿用月度入账。
    */
   postDueTransactions(today: string): { inserted: number; skipped: number } {
-    const match = /^(\d{4}-\d{2})-(\d{2})$/.exec(today);
-    if (!match) throw new ValidationError('today 必须为 YYYY-MM-DD 格式');
-    const [, month, dayText] = match;
-    const day = Number(dayText);
-    const active = installmentRepository.listActiveByMonth(month);
-    const existing = transactionRepository.list({ month, type: 'expense' });
-    let inserted = 0;
-    let skipped = 0;
-    const invalidIds = new Set(this.postingIssues().map((issue) => issue.id));
+    if (!isValidDate(today)) throw new ValidationError('today 必须为有效的 YYYY-MM-DD 格式');
+    const month = today.slice(0, 7);
+    const day = Number(today.slice(8, 10));
+    const run = db.transaction(() => {
+      const active = installmentRepository.listActiveByMonth(month);
+      const existing = transactionRepository.list({ month, type: 'expense' });
+      let inserted = 0;
+      let skipped = 0;
+      const invalidIds = new Set(this.postingIssues().map((issue) => issue.id));
 
-    for (const inst of active) {
-      if (inst.dueDay > day) continue;
-      const tag = `[installment:${inst.id}:${month}]`;
-      if (existing.some((t) => t.note?.includes(tag))) {
-        skipped += 1;
-        continue;
+      for (const inst of active) {
+        if (inst.dueDay > day) continue;
+        const tag = `[installment:${inst.id}:${month}]`;
+        if (existing.some((t) => t.note?.includes(tag))) {
+          skipped += 1;
+          continue;
+        }
+        if (invalidIds.has(inst.id)) {
+          skipped += 1;
+          continue;
+        }
+        this.createTransaction(inst, inst.paymentMethod, `${month}-${String(inst.dueDay).padStart(2, '0')}`);
+        inserted += 1;
       }
-      if (invalidIds.has(inst.id)) {
-        skipped += 1;
-        continue;
-      }
-      this.createTransaction(inst, inst.paymentMethod, `${month}-${String(inst.dueDay).padStart(2, '0')}`);
-      inserted += 1;
-    }
-    return { inserted, skipped };
+      return { inserted, skipped };
+    });
+    return run();
   }
 }
 

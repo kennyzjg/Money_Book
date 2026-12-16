@@ -11,7 +11,6 @@ import {
 import {
   ComposedChart,
   Bar,
-  Line,
   XAxis,
   YAxis,
   Tooltip,
@@ -102,6 +101,11 @@ function MonthlyView() {
     setMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
   };
 
+  const monthOptions = (() => {
+    const recent = getRecentMonths(12);
+    return recent.includes(month) ? recent : [month, ...recent].sort().reverse();
+  })();
+
   return (
     <div className="space-y-4 md:space-y-6">
       {/* 月份选择 */}
@@ -111,7 +115,7 @@ function MonthlyView() {
         </button>
         <div className="relative flex-1 md:flex-none">
           <Select value={month} onChange={setMonth} className="min-w-[140px]">
-            {getRecentMonths(12).map((m) => (
+            {monthOptions.map((m) => (
               <option key={m} value={m}>{formatMonthLabel(m)}</option>
             ))}
           </Select>

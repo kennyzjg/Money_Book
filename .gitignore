@@ -17,11 +17,17 @@ data/*.db-shm
 data/*.db-wal
 data/*.sqlite
 data/*.sqlite3
+data/**/*.db
+data/**/*.db-shm
+data/**/*.db-wal
+data/**/*.sqlite
+data/**/*.sqlite3
+data/_pre_restore_*/
 
 # ============ 环境变量 ============
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 
 # ============ 日志 ============
 logs/
@@ -43,6 +49,7 @@ pnpm-debug.log*
 
 # ============ 操作系统 ============
 .DS_Store
+._*
 Thumbs.db
 desktop.ini
 
@@ -51,6 +58,7 @@ desktop.ini
 *.tmp
 .cache/
 .temp/
+preview-*.html
 
 # ============ TypeScript 增量编译缓存 ============
 *.tsbuildinfo

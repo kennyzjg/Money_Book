@@ -3,13 +3,14 @@ import { fixedExpenseRepository } from '../repositories/fixedExpenseRepository.j
 import { configRepository } from '../repositories/configRepository.js';
 import { round2 } from '../utils/math.js';
 import { ValidationError, NotFoundError } from '../utils/errors.js';
+import { isValidMonth } from '../utils/date.js';
 
 function validateInput(input: Partial<FixedExpenseInput>): string | null {
-  if (input.amount !== undefined && (input.amount <= 0 || !Number.isFinite(input.amount))) {
+  if (input.amount !== undefined && (typeof input.amount !== 'number' || input.amount <= 0 || !Number.isFinite(input.amount))) {
     return 'amount 必须大于 0';
   }
-  if (input.startMonth !== undefined && !/^\d{4}-\d{2}$/.test(input.startMonth)) {
-    return 'startMonth 必须为 YYYY-MM 格式';
+  if (input.startMonth !== undefined && !isValidMonth(input.startMonth)) {
+    return 'startMonth 必须为有效的 YYYY-MM 格式';
   }
   if (input.category !== undefined) {
     const valid = new Set(configRepository.getCategories('expense').map((c) => c.name));
@@ -38,12 +39,18 @@ class FixedExpenseService {
 
   create(input: FixedExpenseInput): FixedExpense {
     if (!input.name?.trim()) throw new ValidationError('name 不能为空');
+    if (input.amount === undefined) throw new ValidationError('amount 不能为空');
     if (!input.category) throw new ValidationError('category 不能为空');
     if (!input.paymentMethod) throw new ValidationError('paymentMethod 不能为空');
     if (!input.startMonth) throw new ValidationError('startMonth 不能为空');
     const err = validateInput(input);
     if (err) throw new ValidationError(err);
-    return fixedExpenseRepository.create({ ...input, amount: round2(input.amount) });
+    return fixedExpenseRepository.create({
+      ...input,
+      icon: input.icon?.trim() || 'calendar',
+      amount: round2(input.amount),
+      note: input.note?.trim() || undefined,
+    });
   }
 
   update(id: string, patch: Partial<FixedExpenseInput>): FixedExpense {
@@ -54,6 +61,7 @@ class FixedExpenseService {
     const merged: Partial<FixedExpenseInput> = {
       ...patch,
       ...(patch.amount !== undefined ? { amount: round2(patch.amount) } : {}),
+      ...(patch.note !== undefined ? { note: patch.note.trim() || undefined } : {}),
     };
     return fixedExpenseRepository.update(id, merged) as FixedExpense;
   }

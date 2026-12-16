@@ -131,6 +131,7 @@ export function MobileTabBar() {
  * - 高度紧凑，避开 iOS 状态区
  */
 export function MobileTopBar() {
+  const logout = useAuthStore((s) => s.logout);
   return (
     <header
       className="flex items-center gap-2 border-b border-slate-200 bg-white px-4 py-3 md:hidden"
@@ -140,6 +141,15 @@ export function MobileTopBar() {
       <div className="flex flex-col leading-tight">
         <span className="text-sm font-semibold text-slate-900">记账本</span>
       </div>
+      <button
+        onClick={logout}
+        className="ml-auto flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+        title="退出登录"
+        aria-label="退出登录"
+      >
+        <LogOut size={16} />
+        <span>退出</span>
+      </button>
     </header>
   );
 }

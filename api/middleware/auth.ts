@@ -24,7 +24,13 @@ export function getCookie(req: Request, name: string): string | undefined {
     if (idx === -1) continue;
     const k = pair.slice(0, idx).trim();
     const v = pair.slice(idx + 1).trim();
-    if (k === name) return decodeURIComponent(v);
+    if (k === name) {
+      try {
+        return decodeURIComponent(v);
+      } catch {
+        return undefined;
+      }
+    }
   }
   return undefined;
 }
@@ -38,14 +44,14 @@ function getBearerToken(req: Request): string | undefined {
 }
 
 /** Cookie 选项：httpOnly + sameSite=strict，secure 由环境决定 */
-function cookieOptions(expiresAt: Date) {
+export function cookieOptions(expiresAt?: Date) {
   const secure = process.env.COOKIE_SECURE === 'true';
   return {
     httpOnly: true,
     sameSite: 'strict' as const,
     secure,
     path: '/',
-    expires: expiresAt,
+    ...(expiresAt ? { expires: expiresAt } : {}),
   };
 }
 

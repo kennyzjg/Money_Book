@@ -20,15 +20,11 @@ set -euo pipefail
 # >>> 请根据你的实际部署环境修改以下两个变量 <<<
 # ===================================================================
 
-# 部署目录（money.db 所在父目录下的 data/ 子目录）
-# 默认值：/www/wwwroot/money_book/src
-# 如你的部署目录不同，请修改此行
-DEPLOY_DIR="/www/wwwroot/money_book/src"
+# 部署目录（money.db 所在父目录下的 data/ 子目录，支持环境变量覆盖）
+DEPLOY_DIR="${DEPLOY_DIR:-/www/wwwroot/money_book/src}"
 
-# 备份文件存放目录
-# 默认值：/root/synology/money_db_bak
-# 如你的备份路径不同，请修改此行
-BACKUP_DIR="/root/synology/money_db_bak"
+# 备份文件存放目录（支持环境变量覆盖）
+BACKUP_DIR="${BACKUP_DIR:-/root/synology/money_db_bak}"
 
 # ===================================================================
 # 以下内容无需修改
@@ -63,8 +59,11 @@ if [ ! -d "$BACKUP_DIR" ]; then
   exit 1
 fi
 
-# 列出可用备份
-BACKUP_FILES=($(ls -t "$BACKUP_DIR"/money-*.db 2>/dev/null || true))
+# 列出可用备份（按修改时间倒序，安全处理空格路径）
+BACKUP_FILES=()
+while IFS= read -r line; do
+  [ -n "$line" ] && BACKUP_FILES+=("$line")
+done < <(find "$BACKUP_DIR" -maxdepth 1 -name 'money-*.db' -printf '%T@ %p\n' 2>/dev/null | sort -rn | cut -d' ' -f2-)
 COUNT=${#BACKUP_FILES[@]}
 
 if [ "$COUNT" -eq 0 ]; then
@@ -136,11 +135,29 @@ if [[ ! "$CONFIRM" =~ ^[Yy]$ ]]; then
   exit 0
 fi
 
-# 备份当前数据库（自动备份）
+# 恢复前校验所选备份文件完整性
+if command -v sqlite3 &>/dev/null; then
+  CHECK_RESULT="$(sqlite3 "$SELECTED" "PRAGMA integrity_check;" 2>&1 || true)"
+  if [ "$CHECK_RESULT" != "ok" ]; then
+    echo -e "${RED}✗ 备份文件完整性校验失败: $CHECK_RESULT${NC}"
+    echo "  已中止恢复，目标数据库未被修改。"
+    exit 1
+  fi
+  echo -e "${GREEN}✓ 备份文件完整性校验通过${NC}"
+fi
+
+# 备份当前数据库（WAL 安全快照，保留未 checkpoint 的近期交易）
 if [ -f "$TARGET_DB" ]; then
   AUTO_BACKUP="$BACKUP_DIR/pre-restore-auto-$(date +%Y%m%d-%H%M%S).db"
-  echo "正在备份当前数据库..."
-  cp "$TARGET_DB" "$AUTO_BACKUP"
+  echo "正在备份当前数据库（含 WAL 数据）..."
+  if command -v sqlite3 &>/dev/null; then
+    AUTO_SQL="${AUTO_BACKUP//\'/\'\'}"
+    sqlite3 "$TARGET_DB" "VACUUM INTO '${AUTO_SQL}';"
+  else
+    cp "$TARGET_DB" "$AUTO_BACKUP"
+    [ -f "$TARGET_DB-wal" ] && cp "$TARGET_DB-wal" "$AUTO_BACKUP-wal"
+    [ -f "$TARGET_DB-shm" ] && cp "$TARGET_DB-shm" "$AUTO_BACKUP-shm"
+  fi
   echo -e "${GREEN}✓ 当前数据库已备份到: $AUTO_BACKUP${NC}"
 fi
 

@@ -12,17 +12,21 @@ export function getConfig(_req: Request, res: Response): void {
 /** POST /api/v1/config/categories  body: { type, name, icon } */
 export function addCategory(req: Request, res: Response): void {
   try {
-    const { type } = req.body as { type: TransactionType };
+    const body = (req.body ?? {}) as Partial<IconItem> & { type?: TransactionType };
+    const { type } = body;
     if (type !== 'income' && type !== 'expense') {
       sendFail(res, 'type 必须为 income 或 expense', 400);
       return;
     }
-    const item = req.body as IconItem;
-    const created = configService.addCategory(type, item);
+    const created = configService.addCategory(type, body as IconItem);
     sendOk(res, created, '创建成功', 201);
   } catch (e) {
-    const status = e instanceof ValidationError ? 400 : 500;
-    sendFail(res, e instanceof Error ? e.message : '创建失败', status);
+    if (e instanceof ValidationError) {
+      sendFail(res, e.message, 400);
+      return;
+    }
+    console.error('[config] addCategory failed:', e);
+    sendFail(res, '创建失败', 500);
   }
 }
 
@@ -34,41 +38,53 @@ export function removeCategory(req: Request, res: Response): void {
       sendFail(res, 'type 必须为 income 或 expense', 400);
       return;
     }
-    const name = decodeURIComponent(req.params.name);
-    configService.removeCategory(type, name);
+    configService.removeCategory(type, req.params.name);
     sendOk(res, null, '删除成功');
   } catch (e) {
+    if (e instanceof ValidationError) {
+      sendFail(res, e.message, 400);
+      return;
+    }
     if (e instanceof NotFoundError) {
       sendFail(res, e.message, 404);
       return;
     }
-    sendFail(res, e instanceof Error ? e.message : '删除失败', 500);
+    console.error('[config] removeCategory failed:', e);
+    sendFail(res, '删除失败', 500);
   }
 }
 
 /** POST /api/v1/config/payment-methods  body: { name, icon } */
 export function addPaymentMethod(req: Request, res: Response): void {
   try {
-    const item = req.body as IconItem;
+    const item = (req.body ?? {}) as IconItem;
     const created = configService.addPaymentMethod(item);
     sendOk(res, created, '创建成功', 201);
   } catch (e) {
-    const status = e instanceof ValidationError ? 400 : 500;
-    sendFail(res, e instanceof Error ? e.message : '创建失败', status);
+    if (e instanceof ValidationError) {
+      sendFail(res, e.message, 400);
+      return;
+    }
+    console.error('[config] addPaymentMethod failed:', e);
+    sendFail(res, '创建失败', 500);
   }
 }
 
 /** DELETE /api/v1/config/payment-methods/:name */
 export function removePaymentMethod(req: Request, res: Response): void {
   try {
-    const name = decodeURIComponent(req.params.name);
-    configService.removePaymentMethod(name);
+    configService.removePaymentMethod(req.params.name);
     sendOk(res, null, '删除成功');
   } catch (e) {
+    if (e instanceof ValidationError) {
+      sendFail(res, e.message, 400);
+      return;
+    }
     if (e instanceof NotFoundError) {
       sendFail(res, e.message, 404);
       return;
     }
-    sendFail(res, e instanceof Error ? e.message : '删除失败', 500);
+    console.error('[config] removePaymentMethod failed:', e);
+    sendFail(res, '删除失败', 500);
   }
 }

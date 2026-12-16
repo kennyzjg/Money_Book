@@ -27,7 +27,8 @@ function askHidden(prompt: string): Promise<string> {
       while (true) {
         const b = readByte(0);
         if (b === null) break; // EOF
-        if (b === 0x0a || b === 0x0d) break; // \n \r
+        if (b === 0x0a) break; // \n
+        if (b === 0x0d) continue; // 跳过 \r，兼容 Windows CRLF 管道输入
         buf.push(Buffer.from([b]));
       }
       process.stdout.write('\n');
@@ -40,18 +41,25 @@ function askHidden(prompt: string): Promise<string> {
     const stdin = process.stdin;
     let data = '';
     const onData = (c: Buffer) => {
-      const s = c.toString();
-      if (s === '\n' || s === '\r' || s === '\r\n') {
-        stdin.removeListener('data', onData);
-        stdin.setRawMode?.(false);
-        process.stdout.write('\n');
-        resolve(data);
-      } else if (s === '\u0003') {
-        process.exit(1);
-      } else if (s === '\u007f' || s === '\b') {
-        if (data.length > 0) data = data.slice(0, -1);
-      } else {
-        data += s;
+      for (const ch of c.toString('utf8')) {
+        if (ch === '\n' || ch === '\r') {
+          stdin.removeListener('data', onData);
+          stdin.setRawMode?.(false);
+          process.stdout.write('\n');
+          resolve(data);
+          return;
+        }
+        if (ch === '\u0003') {
+          stdin.removeListener('data', onData);
+          stdin.setRawMode?.(false);
+          process.stdout.write('\n');
+          process.exit(1);
+        }
+        if (ch === '\u007f' || ch === '\b') {
+          if (data.length > 0) data = data.slice(0, -1);
+        } else {
+          data += ch;
+        }
       }
     };
     stdin.setRawMode?.(true);

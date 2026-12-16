@@ -1,17 +1,30 @@
 import { useState, type FormEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { Lock } from 'lucide-react';
 import { useAuthStore } from '@/lib/auth';
 import BrandLogo from '@/components/BrandLogo';
+
+/** 校验回跳路径，防止开放重定向（//evil.com）或 /login 死循环 */
+function sanitizeRedirect(raw: string | null): string {
+  if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/login')) {
+    return '/dashboard';
+  }
+  return raw;
+}
 
 export default function Login() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const status = useAuthStore((s) => s.status);
   const login = useAuthStore((s) => s.login);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const redirect = searchParams.get('redirect') || '/dashboard';
+  const redirect = sanitizeRedirect(searchParams.get('redirect'));
+
+  if (status === 'authenticated') {
+    return <Navigate to={redirect} replace />;
+  }
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();

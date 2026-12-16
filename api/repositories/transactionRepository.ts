@@ -195,13 +195,14 @@ class TransactionRepository {
       input.type,
       input.category,
       input.paymentMethod,
-      input.note ?? null,
+      input.note?.trim() ? input.note.trim() : null,
       iso,
       iso,
     );
 
     return {
       ...input,
+      note: input.note?.trim() ? input.note.trim() : undefined,
       id,
       code,
       createdAt: iso,
@@ -213,9 +214,13 @@ class TransactionRepository {
     const existing = this.findById(id);
     if (!existing) return undefined;
 
+    const nextNote =
+      input.note !== undefined ? (input.note.trim() || undefined) : existing.note;
+
     const merged: Transaction = {
       ...existing,
       ...input,
+      note: nextNote,
       // code 永不变更：始终保持原值，客户端 patch 中的 code 一律忽略
       code: existing.code,
       id,

@@ -5,6 +5,7 @@ import type {
   TransactionType,
   PaginatedTransactions,
 } from '../../shared/types.js';
+import { db } from '../data/db.js';
 import { transactionRepository } from '../repositories/transactionRepository.js';
 import { configRepository } from '../repositories/configRepository.js';
 import { round2 } from '../utils/math.js';
@@ -143,6 +144,8 @@ class TransactionService {
   }
 
   create(input: TransactionInput): Transaction {
+    const missingErr = checkRequiredFields(input);
+    if (missingErr) throw new ValidationError(missingErr);
     const err = validateInput(input);
     if (err) throw new ValidationError(err);
     const normalized: TransactionInput = { ...input, amount: round2(input.amount) };
@@ -183,37 +186,41 @@ class TransactionService {
   batchCreate(
     inputs: TransactionInput[],
   ): { inserted: number; errors: Array<{ row: number; message: string }> } {
-    const errors: Array<{ row: number; message: string }> = [];
-    let inserted = 0;
+    const runBatch = db.transaction(() => {
+      const errors: Array<{ row: number; message: string }> = [];
+      let inserted = 0;
 
-    inputs.forEach((input, idx) => {
-      // 行号：CSV 第 1 行是表头，数据从第 2 行开始
-      const row = idx + 2;
-      // 先查必填字段（validateInput 只校验已提供的字段）
-      const missingErr = checkRequiredFields(input);
-      if (missingErr) {
-        errors.push({ row, message: missingErr });
-        return;
-      }
-      // 再查字段合法性
-      const err = validateInput(input);
-      if (err) {
-        errors.push({ row, message: err });
-        return;
-      }
-      try {
-        const normalized: TransactionInput = { ...input, amount: round2(input.amount!) };
-        transactionRepository.create(normalized);
-        inserted += 1;
-      } catch (e) {
-        errors.push({
-          row,
-          message: e instanceof Error ? e.message : '插入失败',
-        });
-      }
+      inputs.forEach((input, idx) => {
+        // 行号：CSV 第 1 行是表头，数据从第 2 行开始
+        const row = idx + 2;
+        // 先查必填字段（validateInput 只校验已提供的字段）
+        const missingErr = checkRequiredFields(input);
+        if (missingErr) {
+          errors.push({ row, message: missingErr });
+          return;
+        }
+        // 再查字段合法性
+        const err = validateInput(input);
+        if (err) {
+          errors.push({ row, message: err });
+          return;
+        }
+        try {
+          const normalized: TransactionInput = { ...input, amount: round2(input.amount!) };
+          transactionRepository.create(normalized);
+          inserted += 1;
+        } catch (e) {
+          errors.push({
+            row,
+            message: e instanceof Error ? e.message : '插入失败',
+          });
+        }
+      });
+
+      return { inserted, errors };
     });
 
-    return { inserted, errors };
+    return runBatch();
   }
 }
 

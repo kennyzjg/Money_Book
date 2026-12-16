@@ -10,8 +10,8 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { sendOk, sendFail } from '../utils/response.js';
-import { createSession, destroySession, verifySession, purgeExpiredSessions } from '../data/authDb.js';
-import { authenticate, SESSION_COOKIE_NAME } from '../middleware/auth.js';
+import { createSession, destroySession, purgeExpiredSessions } from '../data/authDb.js';
+import { authenticate, cookieOptions, getCookie, SESSION_COOKIE_NAME } from '../middleware/auth.js';
 
 const router = Router();
 
@@ -25,51 +25,46 @@ function getPasswordHash(): string | null {
   return h;
 }
 
-/** Cookie 选项：httpOnly + sameSite=strict，secure 由环境决定 */
-function cookieOptions(expiresAt: Date) {
-  const secure = process.env.COOKIE_SECURE === 'true';
-  return {
-    httpOnly: true,
-    sameSite: 'strict' as const,
-    secure,
-    path: '/',
-    expires: expiresAt,
-  };
-}
-
 /** 登录：校验密码，成功后下发 session Cookie */
-router.post('/login', (req, res) => {
-  const hash = getPasswordHash();
-  if (!hash) {
-    return sendFail(res, '服务器未配置登录密码，请联系管理员', 503);
-  }
-  const { password } = req.body as { password?: string };
-  if (!password || typeof password !== 'string') {
-    return sendFail(res, '请输入密码', 400);
-  }
+router.post('/login', async (req, res) => {
+  try {
+    const hash = getPasswordHash();
+    if (!hash) {
+      return sendFail(res, '服务器未配置登录密码，请联系管理员', 503);
+    }
+    const { password } = (req.body ?? {}) as { password?: string };
+    if (!password || typeof password !== 'string') {
+      return sendFail(res, '请输入密码', 400);
+    }
+    if (Buffer.byteLength(password, 'utf8') > 72) {
+      return sendFail(res, '密码错误', 401);
+    }
 
-  // bcrypt.compareSync 是恒定时间比较，防时间攻击
-  const ok = bcrypt.compareSync(password, hash);
-  if (!ok) {
-    return sendFail(res, '密码错误', 401);
+    // 异步 bcrypt.compare：恒定时间比较且不阻塞事件循环
+    const ok = await bcrypt.compare(password, hash);
+    if (!ok) {
+      return sendFail(res, '密码错误', 401);
+    }
+
+    // 启动后首次成功登录时清一波过期 session
+    purgeExpiredSessions();
+
+    const { token, expiresAt } = createSession();
+    res.cookie(SESSION_COOKIE_NAME, token, cookieOptions(new Date(expiresAt)));
+    return sendOk(res, { ok: true }, '登录成功');
+  } catch (e) {
+    console.error('[auth] login error:', e);
+    return sendFail(res, '登录失败，请稍后重试', 500);
   }
-
-  // 启动后首次成功登录时清一波过期 session
-  purgeExpiredSessions();
-
-  const { token, expiresAt } = createSession();
-  res.cookie(SESSION_COOKIE_NAME, token, cookieOptions(new Date(expiresAt)));
-  return sendOk(res, { ok: true }, '登录成功');
 });
 
 /** 登出：清 Cookie + 注销 session */
 router.post('/logout', (req, res) => {
-  const raw = req.headers.cookie || '';
-  const token = (raw.match(new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`)) || [])[1];
+  const token = getCookie(req, SESSION_COOKIE_NAME);
   if (token) {
-    destroySession(decodeURIComponent(token));
+    destroySession(token);
   }
-  res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
+  res.clearCookie(SESSION_COOKIE_NAME, cookieOptions());
   return sendOk(res, { ok: true }, '已登出');
 });
 

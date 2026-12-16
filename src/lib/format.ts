@@ -1,6 +1,8 @@
-/** 货币格式化：¥1,234.56 */
+/** 货币格式化：¥1,234.56 / -¥50.00 */
 export function formatCurrency(amount: number): string {
-  return `¥${amount.toLocaleString('zh-CN', {
+  const sign = amount < 0 ? '-' : '';
+  const abs = Math.abs(amount);
+  return `${sign}¥${abs.toLocaleString('zh-CN', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;

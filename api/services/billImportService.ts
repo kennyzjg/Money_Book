@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { Transaction } from '../../shared/types.js';
+import type { Transaction, TransactionType } from '../../shared/types.js';
 import {
   billYears,
   planBillImport,
@@ -10,6 +10,7 @@ import {
   type BillRow,
   type KeywordRule,
 } from '../../shared/billImport.js';
+import { db } from '../data/db.js';
 import { configRepository } from '../repositories/configRepository.js';
 import { transactionService } from './transactionService.js';
 import { ValidationError } from '../utils/errors.js';
@@ -30,16 +31,28 @@ const MAX_ROWS = 50;
 
 let localRulesPromise: Promise<KeywordRule[]> | null = null;
 
-/** 本地补充规则（billImport.local.ts，含隐私不入库；不存在时为空）。首次调用时加载，修改后需重启服务 */
+/** 本地补充规则（billImport.local.ts，含隐私不入库；不存在时为空）。首次调用时加载，失败不缓存 */
 function loadLocalRules(): Promise<KeywordRule[]> {
-  localRulesPromise ??= (async () => {
-    if (!fs.existsSync(LOCAL_RULES_FILE)) return [];
-    const mod = (await import(pathToFileURL(LOCAL_RULES_FILE).href)) as {
-      LOCAL_KEYWORD_RULES?: KeywordRule[];
-    };
-    return mod.LOCAL_KEYWORD_RULES ?? [];
-  })();
+  if (!localRulesPromise) {
+    localRulesPromise = (async () => {
+      if (!fs.existsSync(LOCAL_RULES_FILE)) return [];
+      const mod = (await import(pathToFileURL(LOCAL_RULES_FILE).href)) as {
+        LOCAL_KEYWORD_RULES?: KeywordRule[];
+      };
+      return mod.LOCAL_KEYWORD_RULES ?? [];
+    })().catch((err) => {
+      localRulesPromise = null;
+      throw err;
+    });
+  }
   return localRulesPromise;
+}
+
+export interface SerializedKeywordRule {
+  source: string;
+  flags: string;
+  type: TransactionType;
+  category: string;
 }
 
 const optionalString = (v: unknown): v is string | undefined => v === undefined || typeof v === 'string';
@@ -93,15 +106,15 @@ function normalizeRows(input: unknown): BillRow[] {
   });
 }
 
-async function buildPlan(
-  rowsInput: unknown,
+function buildPlanSync(
+  rows: BillRow[],
+  localRules: KeywordRule[],
   options: Pick<BillImportOptions, 'fuzzy' | 'includeRefunds'>,
-): Promise<BillImportPlan> {
-  const rows = normalizeRows(rowsInput);
+): BillImportPlan {
   const existing: Transaction[] = billYears(rows).flatMap((year) => transactionService.list({ year }));
   return planBillImport(rows, configRepository.getAll(), existing, {
     ...options,
-    localRules: await loadLocalRules(),
+    localRules,
   });
 }
 
@@ -112,27 +125,50 @@ export interface BillRowsCommitResult {
 }
 
 class BillImportService {
-  /** 预览：返回映射结果与去重判断，不写库 */
-  preview(rows: unknown, options: Pick<BillImportOptions, 'fuzzy' | 'includeRefunds'> = {}): Promise<BillImportPlan> {
-    return buildPlan(rows, options);
+  /** 返回序列化后的本地补充规则（仅鉴权后通过 API 提供给前端，避免打包进未鉴权静态 JS） */
+  async getSerializedLocalRules(): Promise<SerializedKeywordRule[]> {
+    const rules = await loadLocalRules();
+    return rules.map((r) => ({
+      source: r.pattern.source,
+      flags: r.pattern.flags,
+      type: r.type,
+      category: r.category,
+    }));
   }
 
-  /** 写入：按提交时的最新数据重新映射、去重后写库（重复提交同一单号会被识别为已导入） */
+  /** 预览：返回映射结果与去重判断，不写库 */
+  async preview(
+    rowsInput: unknown,
+    options: Pick<BillImportOptions, 'fuzzy' | 'includeRefunds'> = {},
+  ): Promise<BillImportPlan> {
+    const rows = normalizeRows(rowsInput);
+    const localRules = await loadLocalRules();
+    return buildPlanSync(rows, localRules, options);
+  }
+
+  /** 写入：在单次 SQLite 事务内同步完成去重与批量写入，消除并发 TOCTOU 竞态 */
   async commit(
-    rows: unknown,
+    rowsInput: unknown,
     options: Pick<BillImportOptions, 'fuzzy' | 'includeRefunds'> = {},
   ): Promise<BillRowsCommitResult> {
-    const plan = await buildPlan(rows, options);
-    const created: Transaction[] = [];
-    const errors: BillRowsCommitResult['errors'] = [];
-    for (const o of plan.toImport) {
-      try {
-        created.push(transactionService.create(o.tx));
-      } catch (e) {
-        errors.push({ orderNo: o.row.orderNo, message: e instanceof Error ? e.message : '写入失败' });
+    const rows = normalizeRows(rowsInput);
+    const localRules = await loadLocalRules();
+
+    const runCommit = db.transaction((): BillRowsCommitResult => {
+      const plan = buildPlanSync(rows, localRules, options);
+      const created: Transaction[] = [];
+      const errors: BillRowsCommitResult['errors'] = [];
+      for (const o of plan.toImport) {
+        try {
+          created.push(transactionService.create(o.tx));
+        } catch (e) {
+          errors.push({ orderNo: o.row.orderNo, message: e instanceof Error ? e.message : '写入失败' });
+        }
       }
-    }
-    return { plan, created, errors };
+      return { plan, created, errors };
+    });
+
+    return runCommit();
   }
 }
 

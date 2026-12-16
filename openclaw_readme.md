@@ -11,7 +11,7 @@
 - **Base URL**：`http://<SERVER_HOST>:<SERVER_PORT>`
 - **API 前缀**：`/api/v1`
 - **数据格式**：所有请求体 / 响应体均为 JSON（`Content-Type: application/json`）
-- **鉴权**：当前为本地/内网部署，**无需鉴权**
+- **鉴权**：所有 `/api/v1/*` 接口均需鉴权。AI Agent 推荐在 `.env` 配置 `AGENT_API_TOKEN`，请求头携带 `Authorization: Bearer <AGENT_API_TOKEN>`（`/api/health` 无需鉴权）
 - **字符编码**：UTF-8；中文查询参数需做 URL 编码（如 `paymentMethod=微信` → `%E5%BE%AE%E4%BF%A1`）
 
 ---
@@ -54,13 +54,20 @@ HTTP 状态码与 `success` 字段一致：成功为 200/201，失败为 400/404
 |------|------|------|
 | GET | `/api/health` | 健康检查（Agent 启动时探测服务可用性） |
 | GET | `/api/v1/config` | 获取所有可用分类、支付方式 |
-| GET | `/api/v1/transactions` | 查询交易列表（支持筛选） |
+| GET | `/api/v1/transactions` | 查询交易列表（支持 `year`/`month`/`type`/`paymentMethod`/`category`/`noteKeyword`/`code` 及分页） |
 | POST | `/api/v1/transactions` | 新建一笔交易 |
-| GET | `/api/v1/transactions/:id` | 获取单条交易详情 |
+| POST | `/api/v1/transactions/batch` | 批量导入交易（单次最多 5000 条） |
+| POST | `/api/v1/transactions/import-bill-rows` | 支付截图/原始账单行预览与入账（自动分类映射与去重） |
+| GET | `/api/v1/transactions/:id` | 获取单条交易详情（支持 UUID 或业务编号 `code`） |
 | PUT | `/api/v1/transactions/:id` | 更新交易 |
 | DELETE | `/api/v1/transactions/:id` | 删除交易 |
 | GET | `/api/v1/statistics/monthly?month=YYYY-MM` | 指定月份的统计聚合 |
-| GET | `/api/v1/statistics/overview` | 全年各月收支概览 |
+| GET | `/api/v1/statistics/years` | 获取存在交易数据的年份列表（≥2024） |
+| GET | `/api/v1/statistics/overview?year=YYYY` | 指定自然年的各月收支概览（`year` 必填） |
+| POST | `/api/v1/ingest/sms` | 银行/动账短信自动解析入账（正则 + LLM 兜底 + 通知） |
+| POST | `/api/v1/ingest/screenshot` | 支付截图异步/同步识别入账（视觉模型 + 与短信去重升级） |
+| GET | `/api/v1/ingest/jobs` | 查询最近异步记账任务状态 |
+| GET/POST/PUT/DELETE | `/api/v1/installments*` / `/fixed-expenses*` / `/shopping-plans*` / `/bills*` | 财务规划（分期、固定支出、购物计划、月/年预算报表） |
 
 ---
 
@@ -73,7 +80,8 @@ HTTP 状态码与 `success` 字段一致：成功为 200/201，失败为 400/404
 **请求示例**：
 
 ```bash
-curl http://<SERVER_HOST>:<SERVER_PORT>/api/v1/config
+curl -H "Authorization: Bearer <AGENT_API_TOKEN>" \
+  http://<SERVER_HOST>:<SERVER_PORT>/api/v1/config
 ```
 
 **响应示例**：
@@ -125,6 +133,7 @@ curl http://<SERVER_HOST>:<SERVER_PORT>/api/v1/config
 ```typescript
 interface Transaction {
   id: string;             // UUID
+  code: string;           // 不可变业务编号，如 ZFB-20260806123801-01
   date: string;           // YYYY-MM-DD
   amount: number;         // 正数，最多 2 位小数
   type: 'income' | 'expense';
@@ -144,16 +153,21 @@ interface Transaction {
 
 | 参数 | 类型 | 示例 | 说明 |
 |------|------|------|------|
+| `year` | string | `2026` | 年份过滤，格式 `YYYY`（同时传 `month` 时以 `month` 为准） |
 | `month` | string | `2026-07` | 月份过滤，格式 `YYYY-MM` |
 | `type` | enum | `expense` / `income` | 类型过滤 |
 | `paymentMethod` | string | `微信` | 支付方式过滤（需 URL 编码） |
 | `category` | string | `餐饮` | 分类过滤（需 URL 编码） |
+| `noteKeyword` | string | `火锅` | 备注关键字包含匹配（需 URL 编码） |
+| `code` | string | `ZFB-20260806123801-01` | 业务编号精确查询 |
+| `page` / `pageSize` | number | `1` / `40` | 分页参数（传入后返回 `{ items, total, summary, page, pageSize }`） |
 
 **示例**：
 
 ```bash
 # 查询 2026-07 月的所有微信支出
 curl -s -G "http://<SERVER_HOST>:<SERVER_PORT>/api/v1/transactions" \
+  -H "Authorization: Bearer <AGENT_API_TOKEN>" \
   --data-urlencode "month=2026-07" \
   --data-urlencode "type=expense" \
   --data-urlencode "paymentMethod=微信"
@@ -248,7 +262,7 @@ curl -s -G "http://<SERVER_HOST>:<SERVER_PORT>/api/v1/transactions" \
 
 ### 5.2 全年概览
 
-`GET /api/v1/statistics/overview`
+`GET /api/v1/statistics/overview?year=YYYY`（`year` 为必填 4 位自然年，如 `2026`）
 
 **响应示例**：
 

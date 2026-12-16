@@ -113,7 +113,7 @@ export default function TransactionFormModal({
       await onSubmit({
         ...form,
         amount: Math.round(form.amount * 100) / 100,
-        note: form.note?.trim() || undefined,
+        note: form.note?.trim() ?? '',
       });
       onClose();
     } catch (e) {

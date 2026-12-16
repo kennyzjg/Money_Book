@@ -23,8 +23,8 @@
 | **Web UI**（人类访问） | `http://<SERVER_HOST>:<SERVER_PORT>/` |
 | **数据格式** | JSON（`Content-Type: application/json`） |
 | **字符编码** | UTF-8 |
-| **鉴权** | 无（内网/本地部署，零鉴权） |
-| **调用方式** | HTTP（明文，适合内网/可信网络；公网请加 HTTPS 反代） |
+| **鉴权** | 所有 `/api/v1/*` 需携带 `Authorization: Bearer <AGENT_API_TOKEN>`（`/api/health` 免鉴权） |
+| **调用方式** | HTTPS（公网反代，开启 `COOKIE_SECURE=true` 与 `TRUST_PROXY=1`）或内网 HTTP |
 
 > ⚠️ 部署时请确认端口已在防火墙放行；Agent 所在机器需能访问 `<SERVER_HOST>`。
 > 公网部署强烈建议通过 Nginx 加 HTTPS（详见 `README.md` 的 Nginx 反代章节）。
@@ -38,30 +38,32 @@
 ### macOS / Linux（bash + curl）
 
 ```bash
-# 替换为你的实际地址
+# 替换为你的实际地址与 AGENT_API_TOKEN
 export API_BASE="http://<SERVER_HOST>:<SERVER_PORT>"
+export API_TOKEN="<你的 AGENT_API_TOKEN>"
 
-# 健康检查
+# 健康检查（免鉴权）
 curl $API_BASE/api/health
 
 # 获取所有可用分类与支付方式
-curl $API_BASE/api/v1/config
+curl -H "Authorization: Bearer $API_TOKEN" $API_BASE/api/v1/config
 
 # 查询 2026-07 月的所有交易
-curl "$API_BASE/api/v1/transactions?month=2026-07"
+curl -H "Authorization: Bearer $API_TOKEN" "$API_BASE/api/v1/transactions?month=2026-07"
 
 # 查询本月统计
-curl "$API_BASE/api/v1/statistics/monthly?month=2026-07"
+curl -H "Authorization: Bearer $API_TOKEN" "$API_BASE/api/v1/statistics/monthly?month=2026-07"
 ```
 
 ### Windows（PowerShell）
 
 ```powershell
 $API_BASE = "http://<SERVER_HOST>:<SERVER_PORT>"
+$HEADERS = @{ Authorization = "Bearer <你的 AGENT_API_TOKEN>" }
 
 Invoke-RestMethod "$API_BASE/api/health"
-Invoke-RestMethod "$API_BASE/api/v1/config"
-Invoke-RestMethod "$API_BASE/api/v1/statistics/monthly?month=2026-07"
+Invoke-RestMethod "$API_BASE/api/v1/config" -Headers $HEADERS
+Invoke-RestMethod "$API_BASE/api/v1/statistics/monthly?month=2026-07" -Headers $HEADERS
 ```
 
 ### Python
@@ -70,9 +72,10 @@ Invoke-RestMethod "$API_BASE/api/v1/statistics/monthly?month=2026-07"
 import requests
 
 API_BASE = "http://<SERVER_HOST>:<SERVER_PORT>"
+HEADERS = {"Authorization": "Bearer <你的 AGENT_API_TOKEN>"}
 
 print(requests.get(f"{API_BASE}/api/health").json())
-print(requests.get(f"{API_BASE}/api/v1/config").json())
+print(requests.get(f"{API_BASE}/api/v1/config", headers=HEADERS).json())
 ```
 
 ---
@@ -156,13 +159,17 @@ print(requests.get(f"{API_BASE}/api/v1/config").json())
   },
   {
     "name": "money_year_overview",
-    "description": "获取全年各月收支概览，用于趋势分析。",
-    "parameters": { "type": "object", "properties": {} }
+    "description": "获取指定自然年各月收支概览，用于趋势分析。",
+    "parameters": {
+      "type": "object",
+      "required": ["year"],
+      "properties": { "year": { "type": "string", "pattern": "^\\d{4}$" } }
+    }
   }
 ]
 ```
 
-每个工具内部对应一次 HTTP 调用（替换占位符为你的实际地址）：
+每个工具内部对应一次 HTTP 调用（所有 `/api/v1/*` 均须带请求头 `Authorization: Bearer <AGENT_API_TOKEN>`）：
 
 | 工具名 | HTTP 方法 + 路径 |
 |---|---|
@@ -172,7 +179,7 @@ print(requests.get(f"{API_BASE}/api/v1/config").json())
 | `money_update_transaction` | `PUT http://<SERVER_HOST>:<SERVER_PORT>/api/v1/transactions/{id}` |
 | `money_delete_transaction` | `DELETE http://<SERVER_HOST>:<SERVER_PORT>/api/v1/transactions/{id}` |
 | `money_monthly_statistics` | `GET http://<SERVER_HOST>:<SERVER_PORT>/api/v1/statistics/monthly?month={month}` |
-| `money_year_overview` | `GET http://<SERVER_HOST>:<SERVER_PORT>/api/v1/statistics/overview` |
+| `money_year_overview` | `GET http://<SERVER_HOST>:<SERVER_PORT>/api/v1/statistics/overview?year={year}` |
 
 ### 方式 B：System Prompt + 自由 HTTP
 
@@ -181,9 +188,10 @@ print(requests.get(f"{API_BASE}/api/v1/config").json())
 ```text
 你可以通过 HTTP 调用一个记账 API 来帮助用户管理日常收支。
 
-【服务地址】
+【服务地址与鉴权】
 基础路径：http://<SERVER_HOST>:<SERVER_PORT>/api/v1
 健康检查：http://<SERVER_HOST>:<SERVER_PORT>/api/health
+鉴权请求头：Authorization: Bearer <AGENT_API_TOKEN>
 
 【统一响应格式】
 所有接口返回 { "success": boolean, "data": any|null, "message": string }
@@ -191,12 +199,14 @@ print(requests.get(f"{API_BASE}/api/v1/config").json())
 
 【可用接口】
 1. GET  /api/v1/config                              # 获取分类与支付方式白名单
-2. GET  /api/v1/transactions?month=YYYY-MM&type=... # 查询交易
+2. GET  /api/v1/transactions?month=YYYY-MM&type=... # 查询交易（支持 year/month/type/category/paymentMethod/noteKeyword/code）
 3. POST /api/v1/transactions                        # 新建（body: {date,amount,type,category,paymentMethod,note}）
 4. PUT  /api/v1/transactions/:id                    # 更新（body 为部分字段）
 5. DELETE /api/v1/transactions/:id                  # 删除
 6. GET  /api/v1/statistics/monthly?month=YYYY-MM    # 月度统计
-7. GET  /api/v1/statistics/overview                 # 全年概览
+7. GET  /api/v1/statistics/overview?year=YYYY       # 指定年度概览（year 必填）
+8. POST /api/v1/transactions/import-bill-rows       # 支付截图原始账单行预览/入账
+9. POST /api/v1/ingest/sms | /api/v1/ingest/screenshot # 短信与截屏自动记账
 
 【调用规则】
 1. 每次记账/修改前，必须先 GET /api/v1/config，确保 category 和 paymentMethod 在白名单中。

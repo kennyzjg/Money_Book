@@ -189,11 +189,17 @@ function decodeText(bytes: Uint8Array): string {
   }
 }
 
-/** 最小 ZIP 读取：解析中央目录，支持 store / deflate 两种压缩方式 */
+/** 最小 ZIP 读取：解析中央目录，支持 store / deflate 两种压缩方式（带越界与解压体积上限防护） */
+const MAX_ZIP_UNCOMPRESSED_BYTES = 50 * 1024 * 1024; // 50MB 防解压炸弹
+
 async function readZip(bytes: Uint8Array, inflateRaw: InflateRaw): Promise<Map<string, Uint8Array>> {
+  if (bytes.length < 22) {
+    throw new Error('不是有效的 XLSX 文件（文件过小）');
+  }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let eocd = -1;
-  for (let i = bytes.length - 22; i >= 0; i--) {
+  const minEocd = Math.max(0, bytes.length - 65557);
+  for (let i = bytes.length - 22; i >= minEocd; i--) {
     if (view.getUint32(i, true) === 0x06054b50) {
       eocd = i;
       break;
@@ -205,27 +211,58 @@ async function readZip(bytes: Uint8Array, inflateRaw: InflateRaw): Promise<Map<s
   const entries = new Map<string, Uint8Array>();
   const count = view.getUint16(eocd + 10, true);
   let p = view.getUint32(eocd + 16, true);
+  let totalUncompressed = 0;
+
   for (let n = 0; n < count; n++) {
+    if (p + 46 > bytes.length || view.getUint32(p, true) !== 0x02014b50) {
+      throw new Error('XLSX 压缩包目录结构损坏');
+    }
     const method = view.getUint16(p + 10, true);
     const compSize = view.getUint32(p + 20, true);
+    const uncompSize = view.getUint32(p + 24, true);
     const nameLen = view.getUint16(p + 28, true);
     const extraLen = view.getUint16(p + 30, true);
     const commentLen = view.getUint16(p + 32, true);
     const localOffset = view.getUint32(p + 42, true);
+    if (p + 46 + nameLen + extraLen + commentLen > bytes.length) {
+      throw new Error('XLSX 压缩包条目越界');
+    }
     const name = utf8.decode(bytes.subarray(p + 46, p + 46 + nameLen));
-    const dataStart =
-      localOffset + 30 + view.getUint16(localOffset + 26, true) + view.getUint16(localOffset + 28, true);
+    if (localOffset + 30 > bytes.length) {
+      throw new Error('XLSX 本地文件头越界');
+    }
+    const localNameLen = view.getUint16(localOffset + 26, true);
+    const localExtraLen = view.getUint16(localOffset + 28, true);
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    if (dataStart + compSize > bytes.length) {
+      throw new Error('XLSX 条目数据越界');
+    }
+    if (method !== 0 && method !== 8) {
+      throw new Error(`不支持的 ZIP 压缩方式：${method}`);
+    }
+    if (uncompSize > MAX_ZIP_UNCOMPRESSED_BYTES || totalUncompressed + uncompSize > MAX_ZIP_UNCOMPRESSED_BYTES) {
+      throw new Error('XLSX 解压后体积超过安全上限（50MB）');
+    }
     const data = bytes.subarray(dataStart, dataStart + compSize);
-    entries.set(name, method === 8 ? await inflateRaw(data) : data);
+    const out = method === 8 ? await inflateRaw(data) : data;
+    totalUncompressed += out.byteLength;
+    if (totalUncompressed > MAX_ZIP_UNCOMPRESSED_BYTES) {
+      throw new Error('XLSX 解压后体积超过安全上限（50MB）');
+    }
+    entries.set(name, out);
     p += 46 + nameLen + extraLen + commentLen;
   }
   return entries;
 }
 
+function safeFromCodePoint(cp: number): string {
+  return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+}
+
 function decodeXml(s: string): string {
   return s
-    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => safeFromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => safeFromCodePoint(Number(d)))
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
@@ -250,12 +287,19 @@ async function parseXlsx(bytes: Uint8Array, inflateRaw: InflateRaw): Promise<str
   const sheetXml = utf8.decode(zip.get(sheetName)!);
 
   const rows: string[][] = [];
+  let nextRowNum = 1;
   for (const rm of sheetXml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
-    const rowNum = Number(/\br="(\d+)"/.exec(rm[1])?.[1]);
+    const parsedRowNum = Number(/\br="(\d+)"/.exec(rm[1])?.[1]);
+    const rowNum = Number.isInteger(parsedRowNum) && parsedRowNum > 0 ? parsedRowNum : nextRowNum;
+    nextRowNum = rowNum + 1;
     const cells: string[] = [];
+    let nextCol = 0;
     for (const cm of rm[2].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
       const ref = /\br="([A-Z]+)\d+"/.exec(cm[1])?.[1] ?? '';
-      const col = [...ref].reduce((acc, ch) => acc * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+      const col = ref
+        ? [...ref].reduce((acc, ch) => acc * 26 + ch.charCodeAt(0) - 64, 0) - 1
+        : nextCol;
+      nextCol = col + 1;
       const type = /\bt="(\w+)"/.exec(cm[1])?.[1];
       const body = cm[2] ?? '';
       const v = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1];
@@ -382,6 +426,9 @@ function mapRow(row: BillRow, ctx: MapContext): Outcome {
 function mapAlipayRow(row: BillRow, ctx: MapContext): Outcome {
   if (row.direction === '不计收支' || row.direction === '') {
     if (ctx.includeRefunds && /退款/.test(row.status)) {
+      if (!Number.isFinite(row.amount) || row.amount <= 0) {
+        return { kind: 'skip', row, reason: `金额无效：${row.amount}` };
+      }
       // 退款通常记在「不计收支」下，按收入 / 退款入账
       return toImport(row, 'income', row.amount, ctx, '退款');
     }
@@ -403,9 +450,10 @@ function mapWechatRow(row: BillRow, ctx: MapContext): Outcome {
   if (/全额退款|已退还|失败|关闭/.test(row.status)) {
     return { kind: 'skip', row, reason: `交易状态：${row.status}` };
   }
-  const refunded = /已退款[(（]?[¥￥]?([\d.]+)/.exec(row.status);
+  const refunded = /已退款[(（]?[¥￥]?([\d,.]+)/.exec(row.status);
   if (refunded) {
-    return mapCommon({ ...row, amount: Math.round((row.amount - Number(refunded[1])) * 100) / 100 }, ctx);
+    const refundedAmount = Number(refunded[1].replace(/,/g, ''));
+    return mapCommon({ ...row, amount: Math.round((row.amount - refundedAmount) * 100) / 100 }, ctx);
   }
   return mapCommon(row, ctx);
 }
@@ -548,12 +596,13 @@ export function planBillImport(
       skipped.push(o);
       continue;
     }
-    const key = keyOf(o.row);
-    if (importedKeys.has(key) || seenKeys.has(key)) {
+    const hasOrderNo = o.row.orderNo.trim().length > 0;
+    const key = hasOrderNo ? keyOf(o.row) : '';
+    if (hasOrderNo && (importedKeys.has(key) || seenKeys.has(key))) {
       skipped.push({ kind: 'skip', row: o.row, reason: '已导入' });
       continue;
     }
-    seenKeys.add(key);
+    if (hasOrderNo) seenKeys.add(key);
     if (fuzzy) {
       const bucket = manualPool.get(`${o.tx.date}|${o.tx.type}|${o.tx.amount.toFixed(2)}`);
       const match = bucket?.shift();

@@ -56,15 +56,56 @@ export default function Transactions() {
   const [category, setCategory] = useState<string>('');
   const [noteKeyword, setNoteKeyword] = useState('');
 
-  // 分类选项：根据已选 type 动态过滤；type=空时合并收入+支出两类
+  // 分类选项：根据已选 type 动态过滤；type=空时合并收入+支出并按名称去重
   const categoryOptions = useMemo(() => {
     if (type === 'income') return selectCategories(config, 'income');
     if (type === 'expense') return selectCategories(config, 'expense');
+    const seen = new Set<string>();
     return [
       ...selectCategories(config, 'income'),
       ...selectCategories(config, 'expense'),
-    ];
+    ].filter((c) => {
+      if (seen.has(c.name)) return false;
+      seen.add(c.name);
+      return true;
+    });
   }, [config, type]);
+
+  // 备注关键字防抖，避免每次按键都发请求
+  const [debouncedNoteKeyword, setDebouncedNoteKeyword] = useState(noteKeyword);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedNoteKeyword(noteKeyword);
+      setPage(1);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [noteKeyword]);
+
+  const [reloadTick, setReloadTick] = useState(0);
+  const reload = () => setReloadTick((t) => t + 1);
+
+  const handleYearChange = (v: string) => {
+    setYear(v);
+    setMonth('');
+    setPage(1);
+  };
+  const handleMonthChange = (v: string) => {
+    setMonth(v);
+    setPage(1);
+  };
+  const handleTypeChange = (v: '' | TransactionType) => {
+    setType(v);
+    setCategory('');
+    setPage(1);
+  };
+  const handlePaymentMethodChange = (v: string) => {
+    setPaymentMethod(v);
+    setPage(1);
+  };
+  const handleCategoryChange = (v: string) => {
+    setCategory(v);
+    setPage(1);
+  };
 
   const [list, setList] = useState<Transaction[]>([]);
   const [total, setTotal] = useState(0);
@@ -84,43 +125,48 @@ export default function Transactions() {
     loadConfig().catch(() => undefined);
   }, [loadConfig]);
 
-  const reload = () => {
+  useEffect(() => {
+    const controller = new AbortController();
     setLoading(true);
     setError(null);
-    fetchTransactionsPaginated({
-      // month 优先：若设置了 month，后端会忽略 year（行为正确）
-      year,
-      month: month || undefined,
-      type: type || undefined,
-      paymentMethod: paymentMethod || undefined,
-      category: category || undefined,
-      noteKeyword: noteKeyword.trim() || undefined,
-      page,
-      pageSize: PAGE_SIZE,
-    })
+    fetchTransactionsPaginated(
+      {
+        // month 优先：若设置了 month，后端会忽略 year（行为正确）
+        year,
+        month: month || undefined,
+        type: type || undefined,
+        paymentMethod: paymentMethod || undefined,
+        category: category || undefined,
+        noteKeyword: debouncedNoteKeyword.trim() || undefined,
+        page,
+        pageSize: PAGE_SIZE,
+      },
+      { signal: controller.signal },
+    )
       .then((res) => {
+        if (controller.signal.aborted) return;
         setList(res.items);
         setTotal(res.total);
         setSummary(res.summary);
       })
-      .catch((e) => setError(e instanceof Error ? e.message : '加载失败'))
-      .finally(() => setLoading(false));
-  };
-
-  useEffect(() => {
-    reload();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [year, month, type, paymentMethod, category, noteKeyword, page]);
-
-  // 筛选条件变化时重置到第一页
-  useEffect(() => {
-    setPage(1);
-  }, [year, month, type, paymentMethod, category, noteKeyword]);
+      .catch((e) => {
+        if (controller.signal.aborted) return;
+        setError(e instanceof Error ? e.message : '加载失败');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [year, month, type, paymentMethod, category, debouncedNoteKeyword, page, reloadTick]);
 
   const { deletingId, remove: handleDelete } = useDeleteTransaction({
-    onSuccess: (id) => {
-      setList((prev) => prev.filter((t) => t.id !== id));
-      setTotal((prev) => Math.max(0, prev - 1));
+    onSuccess: () => {
+      // 删除后重新拉取，确保顶部收入/支出汇总同步更新，且不滞留在空页
+      if (list.length <= 1 && page > 1) {
+        setPage((p) => Math.max(1, p - 1));
+      } else {
+        reload();
+      }
     },
     onError: (msg) => setError(msg),
   });
@@ -153,6 +199,8 @@ export default function Transactions() {
     setPaymentMethod('');
     setCategory('');
     setNoteKeyword('');
+    setDebouncedNoteKeyword('');
+    setPage(1);
   };
 
   // 移动端：筛选摘要文案
@@ -230,7 +278,7 @@ export default function Transactions() {
         <div className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-100">
           <div className="flex items-center gap-2">
             <span className="text-xs text-slate-500">年份</span>
-            <Select value={year} onChange={setYear} className="w-28">
+            <Select value={year} onChange={handleYearChange} className="w-28">
               {yearOptions.map((y) => (
                 <option key={y} value={y}>
                   {formatYearLabel(y)}
@@ -241,7 +289,7 @@ export default function Transactions() {
 
           <div className="flex items-center gap-2">
             <span className="text-xs text-slate-500">月份</span>
-            <Select value={month} onChange={setMonth} className="w-36">
+            <Select value={month} onChange={handleMonthChange} className="w-36">
               <option value="">全年</option>
               {monthOptions.map((m) => (
                 <option key={m} value={m}>
@@ -253,7 +301,7 @@ export default function Transactions() {
 
           <div className="flex items-center gap-2">
             <span className="text-xs text-slate-500">类型</span>
-            <Select value={type} onChange={(v) => setType(v as '' | TransactionType)} className="w-28">
+            <Select value={type} onChange={(v) => handleTypeChange(v as '' | TransactionType)} className="w-28">
               <option value="">全部</option>
               <option value="expense">支出</option>
               <option value="income">收入</option>
@@ -264,7 +312,7 @@ export default function Transactions() {
             <span className="text-xs text-slate-500">支付方式</span>
             <Select
               value={paymentMethod}
-              onChange={setPaymentMethod}
+              onChange={handlePaymentMethodChange}
               className="w-36"
               leadingIcon={
                 paymentMethod ? (
@@ -301,7 +349,7 @@ export default function Transactions() {
             <span className="text-xs text-slate-500">分类</span>
             <Select
               value={category}
-              onChange={setCategory}
+              onChange={handleCategoryChange}
               className="w-32"
               leadingIcon={
                 category ? (
@@ -349,13 +397,6 @@ export default function Transactions() {
             支出 <span className="tnum font-medium text-rose-600">{formatCurrency(totalExpense)}</span>
           </span>
         </div>
-      )}
-
-      {/* 顶部小提示：分页时金额汇总仅基于当前页 */}
-      {showPagination && !isMobile && (
-        <p className="mb-2 text-xs text-slate-400">
-          * 数据较多已开启分页，顶部金额仅汇总当前页 {list.length} 条；如需完整统计请缩小筛选范围。
-        </p>
       )}
 
       {error && (
@@ -517,22 +558,18 @@ export default function Transactions() {
           open={filterOpen}
           onClose={() => setFilterOpen(false)}
           year={year}
-          onYearChange={setYear}
+          onYearChange={handleYearChange}
           month={month}
-          onMonthChange={setMonth}
+          onMonthChange={handleMonthChange}
           type={type}
-          onTypeChange={(v) => {
-            setType(v as '' | TransactionType);
-            // 切换类型后，当前分类可能不属于新类型，清空避免失效
-            setCategory('');
-          }}
+          onTypeChange={(v) => handleTypeChange(v as '' | TransactionType)}
           category={category}
-          onCategoryChange={setCategory}
+          onCategoryChange={handleCategoryChange}
           categoryOptions={categoryOptions}
           noteKeyword={noteKeyword}
           onNoteKeywordChange={setNoteKeyword}
           paymentMethod={paymentMethod}
-          onPaymentMethodChange={setPaymentMethod}
+          onPaymentMethodChange={handlePaymentMethodChange}
           paymentMethods={paymentMethods}
           yearOptions={yearOptions}
           monthOptions={monthOptions}

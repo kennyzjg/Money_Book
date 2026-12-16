@@ -111,7 +111,7 @@ export default function InstallmentFormModal({ open, initial, onClose, onSubmit 
     if (!form.paymentMethod) return setError('请选择支付方式');
     setSubmitting(true);
     try {
-      await onSubmit({ ...form, note: form.note?.trim() || undefined });
+      await onSubmit({ ...form, note: form.note?.trim() ?? '' });
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : '提交失败');

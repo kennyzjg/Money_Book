@@ -40,11 +40,11 @@ FORCE=0
 # 从环境变量或命令行参数覆盖（命令行优先）
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        -i|--install-dir) INSTALL_DIR="$2"; shift 2 ;;
-        -p|--port)        PORT="$2"; shift 2 ;;
-        -s|--service)     SERVICE_NAME="$2"; shift 2 ;;
-        --source)         SOURCE_DIR="$2"; shift 2 ;;
-        --node-major)     NODE_MAJOR="$2"; shift 2 ;;
+        -i|--install-dir) [[ $# -ge 2 ]] || { echo "参数 $1 缺少值"; exit 1; }; INSTALL_DIR="$2"; shift 2 ;;
+        -p|--port)        [[ $# -ge 2 ]] || { echo "参数 $1 缺少值"; exit 1; }; PORT="$2"; shift 2 ;;
+        -s|--service)     [[ $# -ge 2 ]] || { echo "参数 $1 缺少值"; exit 1; }; SERVICE_NAME="$2"; shift 2 ;;
+        --source)         [[ $# -ge 2 ]] || { echo "参数 $1 缺少值"; exit 1; }; SOURCE_DIR="$2"; shift 2 ;;
+        --node-major)     [[ $# -ge 2 ]] || { echo "参数 $1 缺少值"; exit 1; }; NODE_MAJOR="$2"; shift 2 ;;
         --skip-node)      SKIP_NODE_INSTALL=1; shift ;;
         --skip-build)     SKIP_BUILD=1; shift ;;
         --force)          FORCE=1; shift ;;
@@ -193,14 +193,22 @@ if [[ -n "$LISTEN_PID" ]]; then
     sleep 1
 fi
 
-# ============== 5. 备份现有数据库 ==============
-step "备份现有数据库..."
+# ============== 5. 备份现有数据库与本地配置 ==============
+step "备份现有数据库与本地配置..."
 DB_BACKUP_DIR=""
+CONFIG_BACKUP_DIR=""
 EXISTING_DB="$INSTALL_DIR/data/money.db"
+STAMP="$(date +%Y%m%d-%H%M%S)"
+if [[ -f "$INSTALL_DIR/.env" ]] || [[ -f "$INSTALL_DIR/shared/billImport.local.ts" ]]; then
+    CONFIG_BACKUP_DIR="/tmp/money-cfg-backup-$STAMP"
+    install -d -m 700 "$CONFIG_BACKUP_DIR"
+    [[ -f "$INSTALL_DIR/.env" ]] && cp -p "$INSTALL_DIR/.env" "$CONFIG_BACKUP_DIR/.env"
+    [[ -f "$INSTALL_DIR/shared/billImport.local.ts" ]] && cp -p "$INSTALL_DIR/shared/billImport.local.ts" "$CONFIG_BACKUP_DIR/billImport.local.ts"
+    ok "已备份本地敏感配置到: $CONFIG_BACKUP_DIR"
+fi
 if [[ -f "$EXISTING_DB" ]]; then
-    STAMP="$(date +%Y%m%d-%H%M%S)"
     DB_BACKUP_DIR="/tmp/money-db-backup-$STAMP"
-    mkdir -p "$DB_BACKUP_DIR"
+    install -d -m 700 "$DB_BACKUP_DIR"
     # 备份所有 .db* 相关文件（主库 + WAL + SHM）
     for f in "$INSTALL_DIR"/data/money.db*; do
         [[ -f "$f" ]] && cp "$f" "$DB_BACKUP_DIR/"
@@ -250,13 +258,19 @@ fi
 echo "  正在拷贝项目文件..."
 if command -v rsync >/dev/null 2>&1; then
     rsync -a \
+        --include='.env.example' \
         --exclude='node_modules' \
         --exclude='dist' \
+        --exclude='dist.old*' \
         --exclude='.git' \
+        --exclude='.workbuddy' \
         --exclude='data' \
         --exclude='.env' \
-        --exclude='.env.local' \
+        --exclude='.env.*' \
+        --exclude='shared/billImport.local.ts' \
+        --exclude='preview-*.html' \
         --exclude='.DS_Store' \
+        --exclude='._*' \
         "$SOURCE_DIR"/ "$INSTALL_DIR"/
 else
     # macOS/BSD 的 cp 与 GNU cp 行为不同，显式 -R 更稳
@@ -265,18 +279,31 @@ else
     if [[ ! -d "$INSTALL_DIR/node_modules" ]]; then
         cp -R "$SOURCE_DIR"/. "$INSTALL_DIR"/
         # 清掉不应带过去的
-        rm -rf "$INSTALL_DIR/node_modules" "$INSTALL_DIR/dist" "$INSTALL_DIR/.git" 2>/dev/null || true
+        rm -rf "$INSTALL_DIR/node_modules" "$INSTALL_DIR/dist" "$INSTALL_DIR"/dist.old* "$INSTALL_DIR/.git" "$INSTALL_DIR/.workbuddy" 2>/dev/null || true
         rm -rf "$INSTALL_DIR/data" 2>/dev/null || true
-        rm -f "$INSTALL_DIR/.env" "$INSTALL_DIR/.env.local" 2>/dev/null || true
+        find "$INSTALL_DIR" -maxdepth 1 -name '.env*' ! -name '.env.example' -delete 2>/dev/null || true
+        rm -f "$INSTALL_DIR/shared/billImport.local.ts" "$INSTALL_DIR"/preview-*.html 2>/dev/null || true
     else
         # 增量更新：保留 node_modules，只同步源码
         TMPSRC="$(mktemp -d)"
         cp -R "$SOURCE_DIR"/. "$TMPSRC"/
-        rm -rf "$TMPSRC/node_modules" "$TMPSRC/dist" "$TMPSRC/.git" 2>/dev/null || true
+        rm -rf "$TMPSRC/node_modules" "$TMPSRC/dist" "$TMPSRC"/dist.old* "$TMPSRC/.git" "$TMPSRC/.workbuddy" 2>/dev/null || true
         rm -rf "$TMPSRC/data" 2>/dev/null || true
-        rm -f "$TMPSRC/.env" "$TMPSRC/.env.local" 2>/dev/null || true
+        find "$TMPSRC" -maxdepth 1 -name '.env*' ! -name '.env.example' -delete 2>/dev/null || true
+        rm -f "$TMPSRC/shared/billImport.local.ts" "$TMPSRC"/preview-*.html 2>/dev/null || true
         cp -R "$TMPSRC"/. "$INSTALL_DIR"/
         rm -rf "$TMPSRC"
+    fi
+fi
+# 恢复被 --force 或非 rsync 清理掉的本地 .env 与 billImport.local.ts
+if [[ -n "$CONFIG_BACKUP_DIR" ]] && [[ -d "$CONFIG_BACKUP_DIR" ]]; then
+    if [[ -f "$CONFIG_BACKUP_DIR/.env" ]] && [[ ! -f "$INSTALL_DIR/.env" ]]; then
+        cp -p "$CONFIG_BACKUP_DIR/.env" "$INSTALL_DIR/.env"
+        chmod 600 "$INSTALL_DIR/.env"
+    fi
+    if [[ -f "$CONFIG_BACKUP_DIR/billImport.local.ts" ]] && [[ ! -f "$INSTALL_DIR/shared/billImport.local.ts" ]]; then
+        mkdir -p "$INSTALL_DIR/shared"
+        cp -p "$CONFIG_BACKUP_DIR/billImport.local.ts" "$INSTALL_DIR/shared/billImport.local.ts"
     fi
 fi
 ok "项目文件拷贝完成"
@@ -322,6 +349,7 @@ ok "清理完成"
 if [[ -n "$DB_BACKUP_DIR" ]] && [[ -d "$DB_BACKUP_DIR" ]]; then
     step "恢复历史数据库..."
     mkdir -p "$INSTALL_DIR/data"
+    rm -f "$INSTALL_DIR"/data/money.db* 2>/dev/null || true
     cp "$DB_BACKUP_DIR"/money.db* "$INSTALL_DIR/data/" 2>/dev/null || true
     if [[ -f "$INSTALL_DIR/data/money.db" ]]; then
         SIZE_KB="$(du -k "$INSTALL_DIR/data/money.db" | cut -f1)"
@@ -340,6 +368,15 @@ step "注册 systemd 服务 [$SERVICE_NAME] ..."
 # 修正目录归属（让 systemd 用 www-data 跑时也能写入 logs/data）
 # 这里简化处理：直接用 root 跑（生产可自行调整为 www-data 等非特权用户）
 SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
+TSX_ENTRY="$INSTALL_DIR/node_modules/tsx/dist/cli.mjs"
+if [[ ! -f "$TSX_ENTRY" ]]; then
+    TSX_ENTRY="$(command -v tsx 2>/dev/null || echo "$INSTALL_DIR/node_modules/.bin/tsx")"
+fi
+if [[ ! -e "$TSX_ENTRY" ]]; then
+    err "找不到 tsx CLI"
+    echo "  请检查 $INSTALL_DIR/node_modules/tsx/dist/cli.mjs 是否存在"
+    exit 1
+fi
 cat > "$SERVICE_FILE" <<EOF
 [Unit]
 Description=$SERVICE_DISPLAY_NAME
@@ -349,9 +386,10 @@ After=network.target
 Type=simple
 User=root
 WorkingDirectory=$INSTALL_DIR
+EnvironmentFile=-$INSTALL_DIR/.env
 Environment=NODE_ENV=production
 Environment=PORT=$PORT
-ExecStart=$(command -v node) $(command -v tsx 2>/dev/null || echo "$INSTALL_DIR/node_modules/.bin/tsx") api/server.ts
+ExecStart=$(command -v node) $TSX_ENTRY api/server.ts
 Restart=on-failure
 RestartSec=5
 # 日志交给 journald，使用 journalctl -u $SERVICE_NAME 查看
@@ -359,17 +397,6 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 EOF
-
-# 确保 tsx 路径正确：如果系统 PATH 里没有，用项目内的
-if ! command -v tsx >/dev/null 2>&1; then
-    if [[ -x "$INSTALL_DIR/node_modules/.bin/tsx" ]]; then
-        sed -i "s|ExecStart=.*|ExecStart=$(command -v node) $INSTALL_DIR/node_modules/.bin/tsx api/server.ts|" "$SERVICE_FILE"
-    else
-        err "找不到 tsx CLI"
-        echo "  请检查 $INSTALL_DIR/node_modules/.bin/tsx 是否存在"
-        exit 1
-    fi
-fi
 
 systemctl daemon-reload
 systemctl enable "$SERVICE_NAME" >/dev/null

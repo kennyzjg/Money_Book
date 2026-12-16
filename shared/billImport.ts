@@ -45,13 +45,13 @@ const KEYWORD_RULES: KeywordRule[] = [
   // B 站「充电」是会员订阅，须排在充电桩规则之前
   { pattern: /哔哩哔哩|爱奇艺|腾讯视频|优酷|芒果TV/, type: 'expense', category: '娱乐' },
   { pattern: /瑞幸|luckin|星巴克|库迪|咖啡|奶茶|喜茶|蜜雪|霸王茶姬|茶百道|古茗|沪上阿姨|书亦|1点点|一点点|甘茶度|卡旺卡/i, type: 'expense', category: '咖啡奶茶' },
-  { pattern: /二锅头|白酒|啤酒|黄酒|香烟|茅台|五粮液/, type: 'expense', category: '烟酒' },
+  { pattern: /二锅头|白酒|啤酒|黄酒|香烟|茅台|五粮液|烟酒|酒馆/, type: 'expense', category: '烟酒' },
   { pattern: /加油|中石化|中石油|中国石化|中国石油|壳牌/, type: 'expense', category: '加油' },
   // 商品说明只有车牌号的，是商场停车缴费
   { pattern: /停车|[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-HJ-NP-Z][A-HJ-NP-Z0-9]{5,6}/, type: 'expense', category: '停车费' },
-  { pattern: /充电|特来电|星星充电|快电|蔚来能源/, type: 'expense', category: '充电桩' },
+  { pattern: /充电|特来电|星星充电|快电|蔚来能源|先充后付/, type: 'expense', category: '充电桩' },
   { pattern: /电费|水费|燃气|话费|宽带|中国移动|中国联通|中国电信|国家电网/, type: 'expense', category: '水电话费' },
-  { pattern: /药房|药店|医药|医院|诊所/, type: 'expense', category: '医疗' },
+  { pattern: /药房|药店|医药|医院|诊所|卫生院/, type: 'expense', category: '医疗' },
   { pattern: /OpenAI|ChatGPT|Anthropic|Claude|DeepSeek|月之暗面|Kimi|智谱|通义|豆包/i, type: 'expense', category: '大模型' },
   { pattern: /App Store|iCloud|Apple Music|苹果/i, type: 'expense', category: '软件服务' },
 ];
@@ -61,8 +61,8 @@ const KEYWORD_RULES: KeywordRule[] = [
  * 不能排在来源分类之前，否则会覆盖支付宝自带的分类（如「淘宝闪购」外卖被「淘宝」误判为购物）。
  */
 const GENERIC_KEYWORD_RULES: KeywordRule[] = [
-  { pattern: /黄焖鸡|拌粉|早点|老乡鸡|水饺|饺子|汤包|包子|花甲|麻辣烫|烧烤|小吃|餐厅|饭店|食堂|快餐|水果|果业/, type: 'expense', category: '餐饮' },
-  { pattern: /拼多多|淘宝|京东|天猫|便利店|超市|平价|三只松鼠|眼镜|安德利|云猫寄售/, type: 'expense', category: '购物' },
+  { pattern: /黄焖鸡|拌粉|早点|老乡鸡|水饺|饺子|汤包|包子|花甲|麻辣烫|烧烤|小吃|餐厅|饭店|食堂|快餐|水果|果业|肯德基|KFC|牛肉汤|火锅|拉面|皮肚面|粉丝汤|河鲜面|渔粉|年糕|卤味|生煎|烤面筋|春卷|鸡蛋饼|羊肉馆|餐饮/i, type: 'expense', category: '餐饮' },
+  { pattern: /拼多多|淘宝|京东|天猫|便利店|超市|平价|三只松鼠|眼镜|安德利|云猫寄售|文具|零食|赵一鸣|百货|商贸|锁王|管道除味/, type: 'expense', category: '购物' },
   // 收款码为个人姓名的商户规则含真实姓名，不入库：见 billImport.local.example.ts，经 BillImportOptions.localRules 传入
   { pattern: /红包|赢积分/, type: 'income', category: '微信红包' },
 ];

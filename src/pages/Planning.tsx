@@ -120,6 +120,7 @@ function InstallmentsTab() {
     try {
       const r = await postInstallmentsMonthly(currentMonth());
       setToast(`已入账 ${r.inserted} 笔，跳过 ${r.skipped} 笔（已存在）`);
+      if (r.inserted > 0) await reload();
       setTimeout(() => setToast(null), 3500);
     } catch (e) {
       setToast(e instanceof Error ? e.message : '入账失败');
@@ -213,6 +214,7 @@ function InstallmentsTab() {
           const result = await postInstallmentEarly(postingItem!.id, paymentMethod);
           setToast(result.inserted ? '已按所选付款方式提前入账' : '本月已存在该分期还款记录');
           setPostingItem(null);
+          if (result.inserted) await reload();
         }}
       />
     </div>

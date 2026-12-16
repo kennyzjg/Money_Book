@@ -106,38 +106,53 @@ function buildMonthlyReport(month: string, cfg: AppConfig): MonthlyBudgetReport 
   };
 }
 
+/** YYYY-MM 转绝对月序（0-based），便于跨年区间求交集 */
+function toMonthIndex(ym: string): number {
+  const [y, m] = ym.split('-').map(Number);
+  return y * 12 + (m - 1);
+}
+
+function fromMonthIndex(idx: number): string {
+  const y = Math.floor(idx / 12);
+  const m = (idx % 12) + 1;
+  return `${y}-${String(m).padStart(2, '0')}`;
+}
+
 /** 列出某年所有需要纳入预算对比的月份（有实际交易或有预计项的月份） */
 function listRelevantMonths(year: string): string[] {
   const monthSet = new Set<string>();
+  const targetYear = Number(year);
+  const yearStartIdx = targetYear * 12;
+  const yearEndIdx = yearStartIdx + 11;
+
   // 实际交易
   const txs = transactionRepository.list({ year });
   for (const t of txs) monthSet.add(t.date.slice(0, 7));
-  // 固定支出
+
+  // 固定支出：仅计已启用项；早于目标年生效的覆盖全年 1–12 月
   for (const fx of fixedExpenseRepository.list()) {
-    if (fx.startMonth.startsWith(year)) {
-      // 该固定支出在该年所有 >= startMonth 的月份都生效
-      const startIdx = Number(fx.startMonth.slice(5, 7));
-      for (let m = startIdx; m <= 12; m++) {
-        monthSet.add(`${year}-${String(m).padStart(2, '0')}`);
-      }
+    if (!fx.enabled) continue;
+    const startIdx = Math.max(toMonthIndex(fx.startMonth), yearStartIdx);
+    for (let idx = startIdx; idx <= yearEndIdx; idx++) {
+      monthSet.add(fromMonthIndex(idx));
     }
   }
-  // 分期
+
+  // 分期：与目标年 1–12 月求交集，完整覆盖跨年分期且不越界
   for (const inst of installmentRepository.list()) {
     if (inst.status !== 'active') continue;
-    const start = inst.startMonth;
-    const endIdx = Number(start.slice(5, 7)) + inst.termMonths;
-    // 简化：只取起始年等于目标年的分期
-    if (start.startsWith(year)) {
-      const startIdx = Number(start.slice(5, 7));
-      const endClamped = Math.min(endIdx, 12);
-      for (let m = startIdx; m <= endClamped; m++) {
-        monthSet.add(`${year}-${String(m).padStart(2, '0')}`);
-      }
+    const instStart = toMonthIndex(inst.startMonth);
+    const instEnd = instStart + inst.termMonths - 1;
+    const lo = Math.max(instStart, yearStartIdx);
+    const hi = Math.min(instEnd, yearEndIdx);
+    for (let idx = lo; idx <= hi; idx++) {
+      monthSet.add(fromMonthIndex(idx));
     }
   }
-  // 购物计划
+
+  // 购物计划：排除已取消项
   for (const plan of shoppingPlanRepository.list()) {
+    if (plan.status === 'cancelled') continue;
     if (plan.planMonth.startsWith(year)) monthSet.add(plan.planMonth);
   }
   return Array.from(monthSet).sort();

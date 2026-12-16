@@ -74,3 +74,17 @@ export function getRecentMonths(count = 12): string[] {
   }
   return arr;
 }
+
+/** 清洗受控十进制输入框字符串，保留 "12." / "0.50" 等中间态 */
+export function sanitizeDecimalInput(raw: string, maxDecimals = 2): string {
+  let cleaned = raw.replace(/[^\d.]/g, '');
+  const firstDot = cleaned.indexOf('.');
+  if (firstDot !== -1) {
+    cleaned = cleaned.slice(0, firstDot + 1) + cleaned.slice(firstDot + 1).replace(/\./g, '');
+  }
+  const parts = cleaned.split('.');
+  if (parts.length > 1) {
+    cleaned = `${parts[0]}.${parts[1].slice(0, maxDecimals)}`;
+  }
+  return cleaned;
+}

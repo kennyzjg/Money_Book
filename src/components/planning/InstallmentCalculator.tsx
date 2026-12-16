@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Calculator, Info } from 'lucide-react';
 import type { InstallmentMethod } from '@shared/types';
 import { calcInstallmentApi } from '@/api/installments';
-import { formatCurrency } from '@/lib/format';
+import { formatCurrency, sanitizeDecimalInput } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 interface CalcResult {
@@ -84,13 +84,25 @@ export default function InstallmentCalculator() {
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <Field label="本金（元）">
-          <NumberInput value={principal} onChange={setPrincipal} placeholder="100000" />
+          <NumberInput
+            value={principal}
+            onChange={(v) => { setPrincipal(sanitizeDecimalInput(v, 2)); setResult(null); }}
+            placeholder="100000"
+          />
         </Field>
         <Field label="年利率（%）">
-          <NumberInput value={annualRate} onChange={setAnnualRate} placeholder="4.75" />
+          <NumberInput
+            value={annualRate}
+            onChange={(v) => { setAnnualRate(sanitizeDecimalInput(v, 4)); setResult(null); }}
+            placeholder="4.75"
+          />
         </Field>
         <Field label="期数（月）">
-          <NumberInput value={termMonths} onChange={setTermMonths} placeholder="36" />
+          <NumberInput
+            value={termMonths}
+            onChange={(v) => { setTermMonths(v.replace(/\D/g, '')); setResult(null); }}
+            placeholder="36"
+          />
         </Field>
         <Field label="还款方式">
           <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-100 p-1">
@@ -102,7 +114,7 @@ export default function InstallmentCalculator() {
             ).map(([val, label]) => (
               <button
                 key={val}
-                onClick={() => setMethod(val)}
+                onClick={() => { setMethod(val); setResult(null); }}
                 className={cn(
                   'rounded-md py-1.5 text-xs font-medium transition-all',
                   method === val
@@ -180,7 +192,7 @@ function NumberInput({
       type="text"
       inputMode="decimal"
       value={value}
-      onChange={(e) => onChange(e.target.value.replace(/[^\d.]/g, ''))}
+      onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}
       className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm tnum text-slate-900 outline-none transition-colors focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
     />

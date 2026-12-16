@@ -60,13 +60,14 @@ class InstallmentRepository {
 
   /** 仅查询进行中的分期（用于预算/账单聚合） */
   listActiveByMonth(month: string): Installment[] {
-    // 该月是否处于还款周期内：startMonth <= month < startMonth + termMonths
+    // SQLite date() 只接受 YYYY-MM-DD，需给 start_month 补 '-01' 后再截回 YYYY-MM 比较：
+    // start_month <= month < start_month + term_months
     const rows = db
       .prepare(
         `SELECT * FROM installments
          WHERE status = 'active'
            AND start_month <= ?
-           AND date(start_month, '+' || term_months || ' months') > ?`,
+           AND substr(date(start_month || '-01', '+' || term_months || ' months'), 1, 7) > ?`,
       )
       .all(month, month) as InstallmentRow[];
     return rows.map(rowToInstallment);

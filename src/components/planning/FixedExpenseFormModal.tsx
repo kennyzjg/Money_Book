@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { X, Check, Loader2 } from 'lucide-react';
 import type { FixedExpense, FixedExpenseInput } from '@shared/types';
 import { selectCategories, selectPaymentMethods, useConfigStore } from '@/store/configStore';
-import { currentMonth } from '@/lib/format';
+import { currentMonth, sanitizeDecimalInput } from '@/lib/format';
 import Select from '@/components/Select';
 import IconPicker from '@/components/IconPicker';
 
@@ -13,18 +13,23 @@ interface Props {
   onSubmit: (input: FixedExpenseInput) => Promise<void>;
 }
 
-export default function FixedExpenseFormModal({ open, initial, onClose, onSubmit }: Props) {
-  const config = useConfigStore((s) => s.config);
-  const [form, setForm] = useState<FixedExpenseInput>({
+function emptyForm(category = '', paymentMethod = ''): FixedExpenseInput {
+  return {
     name: '',
     amount: 0,
-    category: '',
-    paymentMethod: '',
+    category,
+    paymentMethod,
     icon: 'repeat',
     enabled: true,
     startMonth: currentMonth(),
     note: '',
-  });
+  };
+}
+
+export default function FixedExpenseFormModal({ open, initial, onClose, onSubmit }: Props) {
+  const config = useConfigStore((s) => s.config);
+  const [form, setForm] = useState<FixedExpenseInput>(() => emptyForm());
+  const [amountText, setAmountText] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -44,12 +49,10 @@ export default function FixedExpenseFormModal({ open, initial, onClose, onSubmit
         startMonth: initial.startMonth,
         note: initial.note ?? '',
       });
+      setAmountText(initial.amount ? String(initial.amount) : '');
     } else {
-      setForm((f) => ({
-        ...f,
-        category: expenseCats[0]?.name ?? '',
-        paymentMethod: payments[0]?.name ?? '',
-      }));
+      setForm(emptyForm(expenseCats[0]?.name ?? '', payments[0]?.name ?? ''));
+      setAmountText('');
     }
   }, [open, initial, config]);
 
@@ -57,6 +60,12 @@ export default function FixedExpenseFormModal({ open, initial, onClose, onSubmit
 
   const expenseCats = selectCategories(config, 'expense');
   const payments = selectPaymentMethods(config);
+
+  const handleAmountChange = (raw: string) => {
+    const cleaned = sanitizeDecimalInput(raw, 2);
+    setAmountText(cleaned);
+    setForm((f) => ({ ...f, amount: Number(cleaned) || 0 }));
+  };
 
   const handleSubmit = async () => {
     setError(null);
@@ -105,8 +114,8 @@ export default function FixedExpenseFormModal({ open, initial, onClose, onSubmit
               <input
                 type="text"
                 inputMode="decimal"
-                value={form.amount || ''}
-                onChange={(e) => setForm((f) => ({ ...f, amount: Number(e.target.value.replace(/[^\d.]/g, '')) || 0 }))}
+                value={amountText}
+                onChange={(e) => handleAmountChange(e.target.value)}
                 placeholder="0.00"
                 className="h-full w-full bg-transparent text-lg font-semibold tnum text-slate-900 outline-none"
               />

@@ -219,7 +219,7 @@ class InstallmentService {
   /**
    * 将某个月的分期还款写入交易记录（自动计入当月支出）
    * - 对每个 active 且在该月还款周期内的分期生成一笔支出交易
-   * - 日期固定为该月 15 号（避免月底/月初边界问题）
+   * - 日期使用该分期配置的 dueDay（1–28），与自动到期入账口径一致
    * - 幂等：通过 note 中的 [installment:<id>:<month>] 标记避免重复
    */
   postMonthlyTransactions(month: string): { inserted: number; skipped: number } {
@@ -249,7 +249,7 @@ class InstallmentService {
         continue;
       }
       // 等额本息按每月还款额；等额本金简化为月均（总还款/期数）
-      this.createTransaction(inst, inst.paymentMethod, `${month}-15`);
+      this.createTransaction(inst, inst.paymentMethod, `${month}-${String(inst.dueDay).padStart(2, '0')}`);
       inserted += 1;
     }
     return { inserted, skipped };

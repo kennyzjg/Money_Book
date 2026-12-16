@@ -1,8 +1,14 @@
 import { useEffect, useState } from 'react';
 import { X, Check, Loader2 } from 'lucide-react';
-import type { Installment, InstallmentInput, InstallmentKind, InstallmentMethod } from '@shared/types';
+import type {
+  Installment,
+  InstallmentInput,
+  InstallmentKind,
+  InstallmentMethod,
+  InstallmentStatus,
+} from '@shared/types';
 import { selectCategories, selectPaymentMethods, useConfigStore } from '@/store/configStore';
-import { currentMonth } from '@/lib/format';
+import { currentMonth, sanitizeDecimalInput } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import Select from '@/components/Select';
 
@@ -25,9 +31,14 @@ const METHOD_OPTIONS: { value: InstallmentMethod; label: string }[] = [
   { value: 'equal_principal', label: '等额本金' },
 ];
 
-export default function InstallmentFormModal({ open, initial, onClose, onSubmit }: Props) {
-  const config = useConfigStore((s) => s.config);
-  const [form, setForm] = useState<InstallmentInput>({
+const STATUS_OPTIONS: { value: InstallmentStatus; label: string }[] = [
+  { value: 'active', label: '进行中' },
+  { value: 'paid_off', label: '已结清' },
+  { value: 'cancelled', label: '已取消' },
+];
+
+function emptyForm(category = '', paymentMethod = ''): InstallmentInput {
+  return {
     name: '',
     kind: 'car',
     method: 'equal_payment',
@@ -36,10 +47,19 @@ export default function InstallmentFormModal({ open, initial, onClose, onSubmit 
     termMonths: 12,
     startMonth: currentMonth(),
     dueDay: 15,
-    category: '',
-    paymentMethod: '',
+    category,
+    paymentMethod,
+    status: 'active',
     note: '',
-  });
+  };
+}
+
+export default function InstallmentFormModal({ open, initial, onClose, onSubmit }: Props) {
+  const config = useConfigStore((s) => s.config);
+  const [form, setForm] = useState<InstallmentInput>(() => emptyForm());
+  const [principalText, setPrincipalText] = useState('');
+  const [annualRateText, setAnnualRateText] = useState('0');
+  const [termMonthsText, setTermMonthsText] = useState('12');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -63,12 +83,14 @@ export default function InstallmentFormModal({ open, initial, onClose, onSubmit 
         status: initial.status,
         note: initial.note ?? '',
       });
+      setPrincipalText(initial.principal ? String(initial.principal) : '');
+      setAnnualRateText(String(initial.annualRate));
+      setTermMonthsText(String(initial.termMonths));
     } else {
-      setForm((f) => ({
-        ...f,
-        category: expenseCats[0]?.name ?? '',
-        paymentMethod: payments[0]?.name ?? '',
-      }));
+      setForm(emptyForm(expenseCats[0]?.name ?? '', payments[0]?.name ?? ''));
+      setPrincipalText('');
+      setAnnualRateText('0');
+      setTermMonthsText('12');
     }
   }, [open, initial, config]);
 
@@ -81,7 +103,10 @@ export default function InstallmentFormModal({ open, initial, onClose, onSubmit 
     setError(null);
     if (!form.name.trim()) return setError('请输入名称');
     if (!(form.principal > 0)) return setError('本金必须大于 0');
-    if (!(form.termMonths > 0)) return setError('期数必须大于 0');
+    if (!(form.annualRate >= 0)) return setError('年利率不能为负');
+    if (!Number.isInteger(form.termMonths) || !(form.termMonths > 0)) {
+      return setError('期数必须为正整数');
+    }
     if (!form.category) return setError('请选择分类');
     if (!form.paymentMethod) return setError('请选择支付方式');
     setSubmitting(true);
@@ -95,9 +120,22 @@ export default function InstallmentFormModal({ open, initial, onClose, onSubmit 
     }
   };
 
-  const setNum = (key: 'principal' | 'annualRate' | 'termMonths', raw: string) => {
-    const cleaned = raw.replace(/[^\d.]/g, '');
-    setForm((f) => ({ ...f, [key]: Number(cleaned) || 0 }));
+  const handlePrincipalChange = (raw: string) => {
+    const cleaned = sanitizeDecimalInput(raw, 2);
+    setPrincipalText(cleaned);
+    setForm((f) => ({ ...f, principal: Number(cleaned) || 0 }));
+  };
+
+  const handleAnnualRateChange = (raw: string) => {
+    const cleaned = sanitizeDecimalInput(raw, 4);
+    setAnnualRateText(cleaned);
+    setForm((f) => ({ ...f, annualRate: Number(cleaned) || 0 }));
+  };
+
+  const handleTermMonthsChange = (raw: string) => {
+    const cleaned = raw.replace(/\D/g, '');
+    setTermMonthsText(cleaned);
+    setForm((f) => ({ ...f, termMonths: cleaned ? parseInt(cleaned, 10) : 0 }));
   };
 
   return (
@@ -149,8 +187,8 @@ export default function InstallmentFormModal({ open, initial, onClose, onSubmit 
               <input
                 type="text"
                 inputMode="decimal"
-                value={form.principal || ''}
-                onChange={(e) => setNum('principal', e.target.value)}
+                value={principalText}
+                onChange={(e) => handlePrincipalChange(e.target.value)}
                 placeholder="100000"
                 className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm tnum text-slate-700 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
               />
@@ -159,8 +197,8 @@ export default function InstallmentFormModal({ open, initial, onClose, onSubmit 
               <input
                 type="text"
                 inputMode="decimal"
-                value={form.annualRate || ''}
-                onChange={(e) => setNum('annualRate', e.target.value)}
+                value={annualRateText}
+                onChange={(e) => handleAnnualRateChange(e.target.value)}
                 placeholder="4.75"
                 className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm tnum text-slate-700 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
               />
@@ -169,13 +207,26 @@ export default function InstallmentFormModal({ open, initial, onClose, onSubmit 
               <input
                 type="text"
                 inputMode="numeric"
-                value={form.termMonths || ''}
-                onChange={(e) => setNum('termMonths', e.target.value)}
+                value={termMonthsText}
+                onChange={(e) => handleTermMonthsChange(e.target.value)}
                 placeholder="36"
                 className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm tnum text-slate-700 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
               />
             </FormField>
           </div>
+
+          {initial && (
+            <FormField label="状态">
+              <Select
+                value={form.status ?? 'active'}
+                onChange={(v) => setForm((f) => ({ ...f, status: v as InstallmentStatus }))}
+              >
+                {STATUS_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </Select>
+            </FormField>
+          )}
 
           <FormField label="起始月份">
             <input

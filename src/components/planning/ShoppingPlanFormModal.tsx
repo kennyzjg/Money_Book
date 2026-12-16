@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { X, Check, Loader2 } from 'lucide-react';
 import type { ShoppingPlan, ShoppingPlanInput, PlanPriority } from '@shared/types';
 import { selectCategories, selectPaymentMethods, useConfigStore } from '@/store/configStore';
+import { sanitizeDecimalInput } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import Select from '@/components/Select';
 
@@ -25,17 +26,22 @@ function nextMonthStr(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
-export default function ShoppingPlanFormModal({ open, initial, onClose, onSubmit }: Props) {
-  const config = useConfigStore((s) => s.config);
-  const [form, setForm] = useState<ShoppingPlanInput>({
+function emptyForm(category = '', paymentMethod = ''): ShoppingPlanInput {
+  return {
     name: '',
     estimatedCost: 0,
     priority: 'medium',
     planMonth: nextMonthStr(),
-    category: '',
-    paymentMethod: '',
+    category,
+    paymentMethod,
     note: '',
-  });
+  };
+}
+
+export default function ShoppingPlanFormModal({ open, initial, onClose, onSubmit }: Props) {
+  const config = useConfigStore((s) => s.config);
+  const [form, setForm] = useState<ShoppingPlanInput>(() => emptyForm());
+  const [estimatedCostText, setEstimatedCostText] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -54,13 +60,10 @@ export default function ShoppingPlanFormModal({ open, initial, onClose, onSubmit
         paymentMethod: initial.paymentMethod,
         note: initial.note ?? '',
       });
+      setEstimatedCostText(initial.estimatedCost ? String(initial.estimatedCost) : '');
     } else {
-      setForm((f) => ({
-        ...f,
-        planMonth: nextMonthStr(),
-        category: expenseCats[0]?.name ?? '',
-        paymentMethod: payments[0]?.name ?? '',
-      }));
+      setForm(emptyForm(expenseCats[0]?.name ?? '', payments[0]?.name ?? ''));
+      setEstimatedCostText('');
     }
   }, [open, initial, config]);
 
@@ -68,6 +71,12 @@ export default function ShoppingPlanFormModal({ open, initial, onClose, onSubmit
 
   const expenseCats = selectCategories(config, 'expense');
   const payments = selectPaymentMethods(config);
+
+  const handleCostChange = (raw: string) => {
+    const cleaned = sanitizeDecimalInput(raw, 2);
+    setEstimatedCostText(cleaned);
+    setForm((f) => ({ ...f, estimatedCost: Number(cleaned) || 0 }));
+  };
 
   const handleSubmit = async () => {
     setError(null);
@@ -116,8 +125,8 @@ export default function ShoppingPlanFormModal({ open, initial, onClose, onSubmit
               <input
                 type="text"
                 inputMode="decimal"
-                value={form.estimatedCost || ''}
-                onChange={(e) => setForm((f) => ({ ...f, estimatedCost: Number(e.target.value.replace(/[^\d.]/g, '')) || 0 }))}
+                value={estimatedCostText}
+                onChange={(e) => handleCostChange(e.target.value)}
                 placeholder="0.00"
                 className="h-full w-full bg-transparent text-lg font-semibold tnum text-slate-900 outline-none"
               />

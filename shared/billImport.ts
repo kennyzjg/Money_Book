@@ -93,6 +93,7 @@ const CATEGORY_MAP: Record<BillSource, Record<TransactionType, Record<string, st
     },
     income: {
       投资理财: '投资收益',
+      转账红包: '转账收入',
     },
   },
   wechat: {
@@ -102,6 +103,7 @@ const CATEGORY_MAP: Record<BillSource, Record<TransactionType, Record<string, st
     },
     income: {
       微信红包: '微信红包',
+      转账: '转账收入',
     },
   },
 };

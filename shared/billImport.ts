@@ -579,3 +579,80 @@ export function planBillImport(
     fallbackCategories: [...new Set(toImport.filter((o) => o.fallback).map((o) => o.row.category || '(空)'))],
   };
 }
+
+/**
+ * 复用统一规则引擎推导单笔分类（供短信 / 截屏自动记账调用）
+ * 顺序：精确关键词 → 来源分类 → 泛化+本地关键词 → 模型建议分类 → 系统存在的兜底分类
+ */
+export function matchBillCategory(params: {
+  text: string;
+  type: TransactionType;
+  config: AppConfig;
+  source?: BillSource;
+  sourceCategory?: string;
+  hintCategory?: string;
+  localRules?: KeywordRule[];
+}): { category: string; matchedBy: 'keyword' | 'source' | 'generic' | 'hint' | 'fallback' } | null {
+  const { text, type, config, source, sourceCategory, hintCategory, localRules = [] } = params;
+  const list = config.categories[type].map((c) => c.name);
+  const valid = new Set(list);
+  if (valid.size === 0) return null;
+
+  const findRule = (rules: KeywordRule[]) =>
+    rules.find((r) => r.type === type && r.pattern.test(text) && valid.has(r.category))?.category;
+
+  const kw = findRule(KEYWORD_RULES);
+  if (kw) return { category: kw, matchedBy: 'keyword' };
+
+  if (source && sourceCategory) {
+    const mapped = CATEGORY_MAP[source][type][sourceCategory];
+    if (mapped && valid.has(mapped)) return { category: mapped, matchedBy: 'source' };
+  }
+
+  const gen = findRule([...GENERIC_KEYWORD_RULES, ...localRules]);
+  if (gen) return { category: gen, matchedBy: 'generic' };
+
+  if (hintCategory && valid.has(hintCategory)) {
+    return { category: hintCategory, matchedBy: 'hint' };
+  }
+
+  const preferredFallbacks =
+    type === 'expense' ? [FALLBACK_CATEGORY.expense, '购物', '餐饮'] : [FALLBACK_CATEGORY.income, '兼职', '退款'];
+  const fb = preferredFallbacks.find((name) => valid.has(name)) ?? list[0];
+  return fb ? { category: fb, matchedBy: 'fallback' } : null;
+}
+
+/**
+ * 复用统一规则引擎推导单笔支付方式（供短信 / 截屏自动记账调用）
+ */
+export function matchBillPaymentMethod(params: {
+  paymentText: string;
+  config: AppConfig;
+  source?: BillSource;
+  fallbackPaymentMethod?: string;
+}): string | null {
+  const { paymentText, config, source, fallbackPaymentMethod } = params;
+  const list = config.paymentMethods.map((p) => p.name);
+  const valid = new Set(list);
+  if (valid.size === 0) return null;
+
+  const text = paymentText.trim();
+  // 优先精确匹配已有支付方式名称（例如「中行2233」「抖音月付」「美团月付」）
+  const exact = list.find((name) => text.includes(name));
+  if (exact) return exact;
+
+  const rule = PAYMENT_RULES.find((r) => r.pattern.test(text) && valid.has(r.paymentMethod));
+  if (rule) return rule.paymentMethod;
+
+  if (source && WALLET_PATTERN.test(text) && valid.has(DEFAULT_PAYMENT_METHOD[source])) {
+    return DEFAULT_PAYMENT_METHOD[source];
+  }
+  if (fallbackPaymentMethod && valid.has(fallbackPaymentMethod)) {
+    return fallbackPaymentMethod;
+  }
+  if (source && valid.has(DEFAULT_PAYMENT_METHOD[source])) {
+    return DEFAULT_PAYMENT_METHOD[source];
+  }
+  if (valid.has('银行卡')) return '银行卡';
+  return list[0] ?? null;
+}

@@ -18,6 +18,7 @@ import installmentRoutes from './routes/installments.js';
 import fixedExpenseRoutes from './routes/fixedExpenses.js';
 import shoppingPlanRoutes from './routes/shoppingPlans.js';
 import billRoutes from './routes/bills.js';
+import ingestRoutes from './routes/ingest.js';
 import authRoutes from './routes/auth.js';
 import { authenticate } from './middleware/auth.js';
 import { purgeExpiredSessions } from './data/authDb.js';
@@ -32,6 +33,7 @@ const app: express.Application = express();
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use(express.raw({ type: 'image/*', limit: '10mb' }));
 
 /**
  * 认证路由（开放，不需要鉴权）
@@ -56,6 +58,7 @@ app.use('/api/v1/installments', installmentRoutes);
 app.use('/api/v1/fixed-expenses', fixedExpenseRoutes);
 app.use('/api/v1/shopping-plans', shoppingPlanRoutes);
 app.use('/api/v1/bills', billRoutes);
+app.use('/api/v1/ingest', ingestRoutes);
 
 /** 健康检查 */
 app.use('/api/health', (_req: Request, res: Response): void => {

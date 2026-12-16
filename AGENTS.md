@@ -6,7 +6,7 @@
 
 - **项目名**: Money_Book
 - **物理路径**: `/Volumes/project`（SMB 挂载 Debian 服务器 `/www/wwwroot/money_book/src`）
-- **GitHub 仓库**: https://github.com/kennyzhg/Money_Book（公开，账号 kennyzhg）
+- **GitHub 仓库**: https://github.com/kennyzjg/Money_Book（公开，账号 kennyzjg；2026-12-16 从 kennyzhg 迁移）
 - **旧 git 路径**: `/Users/kenny/Documents/code/Money_Book`（完整 git 仓库，推送入口；已于 2026-08-06 从 `代码` 迁至 `code`）
 - **桌面副本**: `/Users/kenny/Desktop/Money_Book/`（不含 db/node_modules）
 - **类型**: 单端口部署的个人记账应用（前后端分离架构）

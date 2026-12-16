@@ -7,13 +7,15 @@ import {
   deleteTransaction,
   batchCreateTransactions,
 } from '../controllers/transactionController.js';
+import { importBillRows } from '../controllers/billImportController.js';
 
 const router = Router();
 
-// 注意：/batch 必须在 /:id 之前，避免被通配匹配
+// 注意：/batch、/import-bill-rows 必须在 /:id 之前，避免被通配匹配
 router.get('/', listTransactions);
 router.post('/', createTransaction);
 router.post('/batch', batchCreateTransactions);
+router.post('/import-bill-rows', importBillRows);
 router.get('/:id', getTransaction);
 router.put('/:id', updateTransaction);
 router.delete('/:id', deleteTransaction);

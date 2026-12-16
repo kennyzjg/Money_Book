@@ -771,6 +771,32 @@ npm run import:bill -- <账单文件> --commit   # 确认后写入
 
 含个人隐私的规则（如收款码为个人姓名的早餐摊）不入库：复制 `shared/billImport.local.example.ts` 为 `shared/billImport.local.ts` 后填写，该文件已加入 `.gitignore`，网页导入与命令行脚本都会自动加载，不存在时忽略。**重新部署时注意保留服务器上的这个文件**。
 
+#### 支付截图记账（Agent 接入）
+
+供 Hermes 等 Agent 识别支付宝 / 微信「账单详情」截图后调用：Agent 只提交截图上的原始字段，分类、支付方式映射和去重由服务端按 `shared/billImport.ts` 统一处理，与账单文件导入口径一致；单号写入备注标签，月底导入完整账单时自动跳过。
+
+```
+POST /api/v1/transactions/import-bill-rows
+{
+  "rows": [{
+    "source": "alipay",                       // alipay | wechat
+    "time": "2026-10-23 12:07:22",
+    "counterparty": "luckincoffee",
+    "description": "订单付款",
+    "direction": "支出",                       // 支出 | 收入 | 不计收支
+    "amount": 9.9,
+    "payment": "民生银行信用卡(3597)",
+    "status": "交易成功",
+    "orderNo": "2026102323001439961432873592", // 支付宝「订单号」/ 微信「交易单号」
+    "category": "餐饮美食"                     // 可选，支付宝「账单分类」
+  }],
+  "commit": false,     // false 预览（默认）；true 写入
+  "fuzzy": true        // false 时不跳过「疑似已手工记账」
+}
+```
+
+预览返回 `toImport` / `fuzzyMatched` / `skipped`；写入返回 `created`（含业务编号 `code`）与 `errors`。写入时会按最新数据重新去重，同一单号重复提交只会记一次。
+
 ### 筛选与查看账单
 
 在「**全部账单**」页面：

@@ -105,6 +105,7 @@ async function postJson(
 class NotifyService {
   async send(payload: NotifyPayload): Promise<NotifyChannelResult[]> {
     const barkUrl = (process.env.NOTIFY_BARK_URL ?? '').trim().replace(/\/+$/, '');
+    const barkGroup = (process.env.NOTIFY_BARK_GROUP ?? '').trim() || '账单记录';
     const tgToken = (process.env.NOTIFY_TG_BOT_TOKEN ?? '').trim();
     const tgChatId = (process.env.NOTIFY_TG_CHAT_ID ?? '').trim();
     const tgBase = (process.env.NOTIFY_TG_API_BASE ?? 'https://api.telegram.org').trim().replace(/\/+$/, '');
@@ -119,7 +120,7 @@ class NotifyService {
         postJson(barkUrl, {
           title: payload.title,
           body: payload.body,
-          group: 'MoneyBook',
+          group: barkGroup,
         })
           .then((): NotifyChannelResult => ({ channel: 'bark', ok: true }))
           .catch((err): NotifyChannelResult => ({ channel: 'bark', ok: false, error: formatError(err) })),

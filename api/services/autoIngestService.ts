@@ -130,7 +130,7 @@ function detectBankHint(text: string, sender = ''): string {
   const full = `${sender} ${text}`;
   if (/95568|民生/.test(full)) return '民生信用卡';
   if (/95566|中国银行|中行/.test(full)) {
-    return /2233/.test(full) ? '中行2233' : '中行信用卡';
+    return /储蓄卡|借记卡|1206|2233/.test(full) ? '中行2233' : '中行信用卡';
   }
   if (/95599|农业银行|农行/.test(full)) return '农行卡';
   if (/96669|安徽农金|农商|农村商业|农信/.test(full)) return '安徽农金';

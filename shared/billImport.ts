@@ -119,6 +119,8 @@ const PAYMENT_RULES: Array<{ pattern: RegExp; paymentMethod: string }> = [
   { pattern: /花呗/, paymentMethod: '花呗' },
   { pattern: /农业银行|农行/, paymentMethod: '农行卡' },
   { pattern: /民生/, paymentMethod: '民生信用卡' },
+  { pattern: /(?:中国银行|中行).*?(?:储蓄卡|借记卡|1206|2233)|(?:储蓄卡|借记卡).*?1206|1206.*?(?:中国银行|中行)/, paymentMethod: '中行2233' },
+  { pattern: /(?:中国银行|中行).*?(?:储蓄卡|借记卡|1206|2233)|(?:储蓄卡|借记卡).*?1206|1206.*?(?:中国银行|中行)/, paymentMethod: '中行2233卡' },
   { pattern: /中国银行|中行/, paymentMethod: '中行信用卡' },
   { pattern: /农商|农村商业|农村信用|农信|农金/, paymentMethod: '安徽农金' },
 ];
